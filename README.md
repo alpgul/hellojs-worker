@@ -405,11 +405,12 @@ the client and the pool:
 Worker (stateless) ──stub.fetch()──▶ Durable Object (hellojs + pool) ──▶ origin
 ```
 
-`examples/connection-do.ts` is that DO. `examples/worker.ts` forwards `/run` to its tour path
-and `/proxy?url=...` to its proxy path; the DO calls `request()` with `keepalive: true` (the
-default), so later calls reuse the live h2 session for the same origin+profile. Only requests and
-responses cross the boundary, never sockets. `wrangler.jsonc` supplies the binding, the
-`new_classes` migration and the `ALLOWED_HOSTS` variable used by the Worker's proxy guard.
+`examples/connection-do.ts` is that DO. `examples/worker.ts` forwards `/run` to its tour path,
+`/proxy?url=...` and `/resolve?url=...&ip=...` to their DO paths, and `/bench` / `/keepalive` to
+their own probes; the DO calls `request()` with `keepalive: true` (the default), so later calls
+reuse the live h2 session for the same origin+profile. Only requests and responses cross the
+boundary, never sockets. `wrangler.jsonc` supplies the binding, the `new_classes` migration and
+the `ALLOWED_HOSTS` variable used by the Worker's proxy guard.
 
 ```jsonc
 "durable_objects": { "bindings": [{ "name": "HELLO_POOL", "class_name": "HelloConnectionDO" }] },
@@ -460,6 +461,14 @@ cumulative counters from `poolStats()` — `created` counts new connections, `hi
 hand-outs. `created: 1, hits: 1` in `paired` proves the second request reused the first one's
 socket; `created: 0, hits: 1` on the second `single` call proves the DO kept that socket across
 Worker requests. The test page exposes both scenarios as buttons.
+
+**Origin IP pinning.** `GET /resolve?url=https%3A%2F%2Fexample.com%2F&ip=104.20.23.154` validates
+the target against `ALLOWED_HOSTS`, opens a **fresh named DO for that submission**, installs
+`setResolve([host:ip])`, sends one request and clears the pin in a `finally`. A new DO is required
+because `setResolve` is isolate-global: a shared DO would pin concurrent `/proxy` traffic too. The
+JSON answer reports the origin status, the dialled address and the SNI/authority hostname; the test
+page exposes the same flow as a form. Only public IP literals are accepted. The address is not
+stable — `dig +short example.com` before trying the route.
 
 The automated version needs `npm run example` running first:
 

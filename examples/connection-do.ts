@@ -14,7 +14,7 @@ import { DurableObject } from 'cloudflare:workers'
 import request, { setPoolConfig, type RequestOptions } from '../index.ts'
 import { clearPool, getPoolConfig, pooledCount, poolStats } from '../lib/pool.ts'
 
-import { resolveProxyTarget } from './proxy-policy.ts'
+import { resolvePinAddress, resolveProxyTarget } from './proxy-policy.ts'
 import roots from './root-certificates.ts'
 import { runScenario, type ScenarioResult } from './scenario-runner.ts'
 import { scenarios } from './scenarios.ts'
@@ -36,6 +36,7 @@ const STATS_PATH = '/__stats'
 const CONFIG_PATH = '/__config'
 const CLEAR_PATH = '/__clear'
 const KEEPALIVE_PATH = '/__keepalive'
+const RESOLVE_PATH = '/__resolve'
 const KEEPALIVE_HEADER = 'x-hello-keepalive'
 const MAX_PROBE_REQUESTS = 5
 
@@ -79,6 +80,18 @@ export interface Env {
 	ALLOWED_HOSTS: string
 }
 
+/** What the /resolve form reports after one pinned request. */
+export interface ResolveProbe {
+	url: string
+	host: string
+	address: string
+	sni: string
+	authority: string
+	status: number
+	ms: number
+	bodyPreview: string
+}
+
 /** The DO keeps the same report shape the HTML page already renders. */
 export interface TourReport {
 	h3Available: boolean
@@ -109,6 +122,7 @@ export class HelloConnectionDO extends DurableObject<Env> {
 			return Response.json({ pooledSockets: pooledCount() })
 		}
 		if (path === KEEPALIVE_PATH) return this.keepaliveProbe(req)
+		if (path === RESOLVE_PATH) return this.resolveProbe(req)
 		return this.proxy(req)
 	}
 
@@ -202,5 +216,51 @@ export class HelloConnectionDO extends DurableObject<Env> {
 			ms: Date.now() - t0
 		}
 		return Response.json(probe)
+	}
+
+	private async resolveProbe(req: Request): Promise<Response> {
+		const params = new URL(req.url).searchParams
+		// Both inputs are re-checked here: the Worker already validated them, but this DO route
+		// is also reachable by anyone who can name the DO, and a pin bypasses DNS entirely.
+		const target = resolveProxyTarget(params.get('url'), this.env.ALLOWED_HOSTS)
+		if (!target.ok) return Response.json({ error: target.message }, { status: target.status })
+		const pin = resolvePinAddress(params.get('ip'))
+		if (!pin.ok) return Response.json({ error: pin.message }, { status: pin.status })
+
+		// URL.hostname keeps the brackets around IPv6; setResolve() wants the bare literal.
+		const host = target.url.hostname.replaceAll(/^\[|\]$/g, '')
+		const t0 = Date.now()
+		// setResolve is isolate-global. The Worker gives every submission its own DO, so this
+		// map has no other consumers; the finally still guarantees the pin cannot outlive the
+		// request if this DO is ever reached again.
+		request.setResolve([`${host}:${pin.address}`])
+		try {
+			const res = await request(target.url.toString(), {
+				headers: { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
+				keepalive: false,
+				signal: req.signal
+			})
+			const body = await res.text()
+			const probe: ResolveProbe = {
+				url: target.url.toString(),
+				host,
+				address: pin.address,
+				sni: host,
+				authority: host,
+				status: res.status,
+				ms: Date.now() - t0,
+				bodyPreview: body.slice(0, 200)
+			}
+			return Response.json(probe)
+		} catch (e) {
+			const code =
+				typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : undefined
+			return Response.json(
+				{ error: e instanceof Error ? e.message : String(e), ...(code ? { code } : {}) },
+				{ status: 400 }
+			)
+		} finally {
+			request.setResolve(null)
+		}
 	}
 }

@@ -4,7 +4,10 @@
 // Without this, a public Worker with `?url=` would be an open relay: anyone could point it at
 // an internal service or use it to hide the origin of their traffic.
 
+import { isIP } from 'node:net'
+
 export type ProxyTargetResult = { ok: true; url: URL } | { ok: false; status: number; message: string }
+export type PinAddressResult = { ok: true; address: string } | { ok: false; status: number; message: string }
 
 const PRIVATE_V4 = /^(?:0|10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./
 const PRIVATE_V6 = /^(?:::1|fc[0-9a-f]*:|fd[0-9a-f]*:|fe80:)/i
@@ -15,6 +18,38 @@ function isPrivateHost(hostname: string): boolean {
 	if (PRIVATE_V4.test(host)) return true
 	if (PRIVATE_V6.test(host)) return true
 	return false
+}
+
+function isPrivateAddress(address: string): boolean {
+	const lower = address.toLowerCase()
+	if (lower === '::' || lower === '0.0.0.0') return true
+	// IPv4-mapped IPv6 literals can smuggle a private IPv4 past the v6-only prefix check.
+	// `::ffff:10.0.0.5` and `::ffff:a00:5` are the same address in two spellings.
+	const dotted = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+	if (dotted) return isPrivateHost(dotted[1])
+	const hex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+	if (hex) {
+		const hi = Number.parseInt(hex[1], 16)
+		const lo = Number.parseInt(hex[2], 16)
+		return isPrivateHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`)
+	}
+	return isPrivateHost(address)
+}
+
+/**
+ * Resolve an `ip` form parameter to a public IP literal safe to pin a Durable Object request to.
+ * Accepts IPv4 or IPv6, with or without `[...]`; normalizes to the unbracketed literal that
+ * `request.setResolve()` expects.
+ */
+export function resolvePinAddress(raw: string | null): PinAddressResult {
+	const value = raw?.trim() ?? ''
+	if (!value) return { ok: false, status: 400, message: 'missing ip parameter' }
+	const address = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value
+	if (isIP(address) === 0) return { ok: false, status: 400, message: 'ip must be an IPv4 or IPv6 literal' }
+	if (isPrivateAddress(address)) {
+		return { ok: false, status: 403, message: 'private or loopback addresses are not allowed' }
+	}
+	return { ok: true, address }
 }
 
 /**

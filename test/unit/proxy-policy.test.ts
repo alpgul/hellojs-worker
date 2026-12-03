@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { resolveProxyTarget } from '../../examples/proxy-policy.ts'
+import { resolvePinAddress, resolveProxyTarget } from '../../examples/proxy-policy.ts'
 
 const ALLOWED = 'httpbingo.org, TLS.PEET.WS ,'
 
@@ -56,6 +56,40 @@ describe('resolveProxyTarget', () => {
 			'http://[::1]/'
 		]) {
 			expect(resolveProxyTarget(raw, wideOpen)).toMatchObject({ ok: false, status: 403 })
+		}
+	})
+})
+
+describe('resolvePinAddress', () => {
+	it('accepts a public IPv4 literal', () => {
+		expect(resolvePinAddress('93.184.216.34')).toEqual({ ok: true, address: '93.184.216.34' })
+	})
+
+	it('accepts a public IPv6 literal with or without brackets', () => {
+		expect(resolvePinAddress('2606:4700:4700::1111').ok).toBe(true)
+		expect(resolvePinAddress('[2606:4700:4700::1111]')).toEqual({ ok: true, address: '2606:4700:4700::1111' })
+	})
+
+	it('rejects missing or non-literal input', () => {
+		expect(resolvePinAddress(null)).toMatchObject({ ok: false, status: 400 })
+		expect(resolvePinAddress('   ')).toMatchObject({ ok: false, status: 400 })
+		expect(resolvePinAddress('example.com')).toMatchObject({ ok: false, status: 400 })
+	})
+
+	it('rejects private or loopback addresses', () => {
+		const bad = [
+			'127.0.0.1',
+			'10.0.0.5',
+			'192.168.1.1',
+			'::1',
+			'::',
+			'fc00::1',
+			'::ffff:127.0.0.1',
+			'::ffff:7f00:1',
+			'::ffff:a00:5'
+		]
+		for (const ip of bad) {
+			expect(resolvePinAddress(ip)).toMatchObject({ ok: false, status: 403 })
 		}
 	})
 })

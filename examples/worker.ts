@@ -22,14 +22,15 @@
 //   /proxy?url=...       — an allowlisted pass-through to an external origin, via the DO
 //   /bench?url=...&n=5   — native fetch vs hellojs, with keepalive true and false
 //   /keepalive?url=...   — keep-alive probe: 2 requests in one DO call, or 1 per Worker call
+//   /resolve?url=...&ip=... — curl-style --resolve: one host pinned to one address, one-shot DO
 //
 // /proxy is guarded by ALLOWED_HOSTS: an unrestricted `?url=` endpoint would turn this
 // Worker into an open relay.
 
 import { keepaliveVerdict, type KeepaliveMode, type KeepaliveProbe, type KeepaliveReport } from './keepalive-report.ts'
-import { resolveProxyTarget } from './proxy-policy.ts'
+import { resolvePinAddress, resolveProxyTarget } from './proxy-policy.ts'
 
-import type { Env } from './connection-do.ts'
+import type { Env, ResolveProbe } from './connection-do.ts'
 
 // Wrangler discovers the Durable Object class from the Worker's main module, so re-export it.
 export { HelloConnectionDO } from './connection-do.ts'
@@ -66,6 +67,12 @@ li.fail { border-color: #c62828; background: rgba(198, 40, 40, .09) }
 <p><label>target <input id="ka-url" size="34" value="https://httpbingo.org/get"></label></p>
 <p><button id="ka-paired" type="button">2 requests in one DO call</button> <button id="ka-across" type="button">two separate Worker requests</button></p>
 <pre id="keepalive">not run yet</pre>
+<h1>origin IP pinning (<code>--resolve</code>)</h1>
+<p class="lede">The hostname stays in SNI, <code>Host</code>/<code>:authority</code> and certificate validation; only the dialled address changes. The target must be in ALLOWED_HOSTS and the IP must be a public literal. Addresses move: refresh the example with <code>dig +short example.com</code>.</p>
+<p><label>target URL <input id="resolve-url" size="42" value="https://example.com/"></label></p>
+<p><label>IP address <input id="resolve-ip" size="24" value="104.20.23.154"></label></p>
+<p><button id="resolve-run" type="button">Send pinned request</button></p>
+<pre id="resolve-out">not run yet</pre>
 <script>
 const btn = document.getElementById('run')
 const fast = document.getElementById('fast')
@@ -129,6 +136,28 @@ document.getElementById('ka-across').addEventListener('click', async () => {
     kaOut.textContent = 'could not run keepalive probe: ' + e
   }
 })
+
+const resolveUrl = document.getElementById('resolve-url')
+const resolveIp = document.getElementById('resolve-ip')
+const resolveOut = document.getElementById('resolve-out')
+
+document.getElementById('resolve-run').addEventListener('click', async () => {
+  resolveOut.textContent = 'sending…'
+  try {
+    const query = new URLSearchParams({ url: resolveUrl.value, ip: resolveIp.value })
+    const res = await fetch('/resolve?' + query)
+    const data = await res.json()
+    if (!res.ok) {
+      resolveOut.textContent = 'error ' + res.status + ': ' + (data.error ?? JSON.stringify(data))
+      return
+    }
+    // data.status is the origin's status, not the /resolve call's: the call succeeded.
+    resolveOut.textContent = data.status + ' · dial ' + data.address + ' · SNI/authority ' +
+      data.host + ' · ' + data.ms + 'ms\\n\\n' + data.bodyPreview + '\\n\\n' + JSON.stringify(data, null, 2)
+  } catch (e) {
+    resolveOut.textContent = 'could not reach /resolve: ' + e
+  }
+})
 </script>
 </body>
 </html>`
@@ -137,6 +166,8 @@ const DO_NAME = 'global'
 const KEEPALIVE_DO_NAME = 'keepalive-probe'
 const KEEPALIVE_DO_PATH = '/__keepalive'
 const DEFAULT_KEEPALIVE_URL = 'https://httpbingo.org/get'
+const RESOLVE_DO_NAME = 'resolve'
+const RESOLVE_DO_PATH = '/__resolve'
 
 // The DO cleans these too; drop the caller's copies here so a client cannot forge our control
 // header or pin the origin's Host to the Worker's hostname. `keepalive` is the only hellojs
@@ -197,6 +228,22 @@ async function keepaliveRoute(query: URLSearchParams, env: Env): Promise<Respons
 	return Response.json(report)
 }
 
+async function resolveRoute(query: URLSearchParams, env: Env): Promise<Response> {
+	const target = resolveProxyTarget(query.get('url'), env.ALLOWED_HOSTS)
+	if (!target.ok) return Response.json({ error: target.message }, { status: target.status })
+	const pin = resolvePinAddress(query.get('ip'))
+	if (!pin.ok) return Response.json({ error: pin.message }, { status: pin.status })
+
+	// setResolve is isolate-global: sharing a DO with /proxy or /bench would silently pin
+	// their next request too. One fresh DO per submission gives the pin a private world and
+	// the object is disposable once the response is sent.
+	const stub = env.HELLO_POOL.getByName(`${RESOLVE_DO_NAME}-${crypto.randomUUID()}`)
+	const forward = new URLSearchParams({ url: target.url.toString(), ip: pin.address })
+	const res = await stub.fetch(`https://do${RESOLVE_DO_PATH}?${forward}`)
+	if (!res.ok) return res
+	return Response.json((await res.json()) as ResolveProbe)
+}
+
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 
 // Upstream latency is wildly variable (httpbingo.org swings from 2s to 20s), so the median
@@ -219,6 +266,8 @@ export default {
 		}
 
 		if (path === '/keepalive') return keepaliveRoute(new URL(req.url).searchParams, env)
+
+		if (path === '/resolve') return resolveRoute(new URL(req.url).searchParams, env)
 
 		if (path === '/proxy') {
 			const target = resolveProxyTarget(new URL(req.url).searchParams.get('url'), env.ALLOWED_HOSTS)
