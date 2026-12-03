@@ -85,6 +85,7 @@ const data = await post.json()
 - [Timeouts and redirects](#timeouts-and-redirects)
 - [Connection pool](#connection-pool)
 - [Proxies](#proxies)
+- [Origin IP pinning (`--resolve`)](#origin-ip-pinning---resolve)
 - [Observability hooks](#observability-hooks)
 - [Parrot: clone any fingerprint](#parrot-clone-any-fingerprint-from-a-tlspeetws-response)
 - [Fingerprint](#fingerprint)
@@ -195,6 +196,10 @@ reject with `EBADOPTS` at runtime and are rejected by `index.d.ts` in TypeScript
 Compression is always automatic; transport, TLS resumption and redirect limits
 are internal state — see [Timeouts and redirects](#timeouts-and-redirects) and
 [HTTP/3 and automatic transport](#http3-and-automatic-transport).
+
+`resolve` is deliberately **not** a per-call option: like curl's `--resolve` it is
+installed once and applies to every request — see
+[Origin IP pinning](#origin-ip-pinning---resolve).
 
 > Responses always stream, like `fetch()`: `request()` resolves once the headers arrive and
 > `Response.body` delivers the rest progressively. Redirects are the exception — their
@@ -610,6 +615,60 @@ With an empty pool the direct path is untouched and the runtime's own refusal su
 `ENOPROXY`. When the pool is tried and cannot deliver, the request rejects with
 `EPROXYFAILED`; a Cloudflare-owned target that no route can reach rejects with
 `ECFIPBLOCKED`.
+
+---
+
+## Origin IP pinning (`--resolve`)
+
+Pin a hostname to a fixed address without touching the URL. This is curl's
+`--resolve host:port:address` (and `--connect-to`) with the port taken from the URL:
+
+```js
+request.setResolve([
+	'api.example.com:203.0.113.10', // IPv4
+	'v6.example.com:2001:db8::1', // IPv6, no brackets needed
+	'other.example.com:[2001:db8::2]' // brackets are accepted too
+])
+
+await request('https://api.example.com/v1/things') // dials 203.0.113.10
+request.getResolve() // [{ host: 'api.example.com', address: '203.0.113.10' }, …]
+request.setResolve(null) // clear every pin
+```
+
+The hostname keeps its meaning for everything that identifies the request — SNI,
+certificate hostname validation, `:authority`/`Host`, cookie scope and the
+connection-pool bucket — and only the dial target changes. So a vhost that needs
+SNI still works, a certificate that carries `DNS:api.example.com` and no IP SAN
+still validates, and the request is pooled under `api.example.com`, not the IP.
+A pinned host is **never** looked up in DNS.
+
+Entries are `host:address`. The first colon separates the two, so IPv6 needs no
+brackets; hostnames are lowercased, trailing dots dropped and IDNs converted to
+punycode. Anything that is not a bare IPv4/IPv6 literal — including curl's
+`host:port:address` spelling, since the port comes from the URL — is rejected.
+Validation is all-or-nothing: one bad entry (or the same host twice) throws
+`EBADOPTS` and leaves the previous map in place.
+
+```js
+request.setResolve(['example.com:not-an-ip']) // EBADOPTS, nothing changed
+```
+
+The map is checked again on every redirect hop, so a pinned A that redirects to
+pinned B dials B's address. It is global — process-wide on Node, per-isolate on
+Workers — mirroring [`setProxyPool()`](#proxies), and an empty map changes nothing.
+
+Two interactions are intentional:
+
+- **A pin and a caller-supplied `proxy` cannot be combined** (`EBADOPTS`). A proxy
+  resolves the target itself, so honouring both would mean two different answers
+  to "where is this host?". Clear the pin (or omit the proxy) for that request.
+- **A pinned host skips Alt-Svc and automatic Cloudflare proxy routing**, and never
+  stores an alternative for later requests: the pin is the route, and following an
+  advertised address would dial somewhere the caller did not pin. An auto-selected
+  proxy from an earlier hop is dropped when the next hop is pinned.
+
+Remove a pin when the address changes; there is no TTL, because a pin is an
+instruction, not a cache entry.
 
 ---
 
@@ -1499,6 +1558,9 @@ request.defaults(defaultInit)    // bound instance
 request.jar()                    // new RFC 6265 cookie jar
 request.setPoolConfig(opts?)     // set process-wide keep-alive pool caps
 request.clearSessionTickets()    // forget cached TLS 1.3 session tickets
+request.setResolve([...])        // pin host → address (curl --resolve)
+request.getResolve()             // installed pins: [{ host, address }]
+request.setResolve(null)         // clear every pin
 request.HellojsError             // error class
 request.observability            // EventEmitter — see Observability hooks
 
@@ -1534,6 +1596,7 @@ lib/
 │                              fixed Chromium-shaped connect budgets
 ├── socks5.ts                  SOCKS5 client (RFC 1928 + RFC 1929 user/pass)
 ├── dns-cache.ts               TTL-bounded getaddrinfo cache + net lookup seam (Node only)
+├── address-resolve.ts         process-wide host → address pins (curl --resolve), no DNS
 ├── tls-summary.ts             best-effort TLS state summary for observability hooks
 ├── cookies.ts                 RFC 6265 cookie jar (Domain/Path/Secure/SameSite/Expires)
 ├── headers.ts                 Chrome 147 default header set + ordering

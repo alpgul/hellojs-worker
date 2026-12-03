@@ -5,8 +5,11 @@
 // between test files, so this setup file — not `isolate` — is what resets the library's globals.
 
 import roots from '../../examples/root-certificates.ts'
+import { setResolve } from '../../lib/address-resolve.ts'
 import * as udp from '../../lib/h3/udp.ts'
 import { setTrustedRoots } from '../../lib/tls/cert-validate.ts'
 
 udp.setUdpProvider(null)
 setTrustedRoots(roots)
+// The pin map is module state too; a test file must never inherit another file's pins.
+setResolve(null)

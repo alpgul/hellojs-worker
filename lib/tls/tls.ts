@@ -610,8 +610,10 @@ class TLS extends EventEmitter {
 			this.socket = sock
 			const timer = setTimeout(() => {
 				// Carry the code so the error reports as a timeout instead of falling through
-				// wrap()'s EPROTO default.
-				const err = new Error(`connect timed out (${this.host}:${this.port})`) as NodeJS.ErrnoException
+				// wrap()'s EPROTO default. When the dial target is a pin or an Alt-Svc
+				// alternative, name the identity too — the address alone is not the request.
+				const where = this.sniHost !== this.host ? `${this.sniHost} (${this.host})` : this.host
+				const err = new Error(`connect timed out (${where}:${this.port})`) as NodeJS.ErrnoException
 				err.code = 'ETIMEDOUT'
 				sock.destroy(err)
 			}, TCP_CONNECT_TIMEOUT_MS)

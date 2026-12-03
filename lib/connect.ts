@@ -36,10 +36,13 @@ function linkAbort(source: AbortSignal | null | undefined, target: AbortControll
 }
 
 export interface ConnectOptions {
-	/** Dial target. With Alt-Svc this can differ from the origin authority. */
+	/**
+	 * Dial target. With Alt-Svc this can differ from the origin authority, and with a `resolve`
+	 * pin it is the installed address literal.
+	 */
 	host: string
 	port?: number
-	/** SNI / certificate identity. Defaults to `host`; always the origin for Alt-Svc. */
+	/** SNI / certificate identity. Defaults to `host`; always the origin name for Alt-Svc and pins. */
 	sniHost?: string
 	profile?: Profile | string | null
 	proxy?: ProxyOptions | null

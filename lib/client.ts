@@ -18,6 +18,7 @@
 import { URL } from 'node:url'
 import * as zlib from 'node:zlib'
 
+import { resolveAddress } from './address-resolve.ts'
 import {
 	authorizedAltsvcOrigin,
 	forgetAltSvc,
@@ -355,7 +356,9 @@ async function prepareBody(opts: NormalizedRequestOptions): Promise<PreparedBody
 
 /** Learn Alt-Svc from final response headers; HTTP 421 invalidates the cached origin. */
 function observeAltSvc(headers: H1Headers, opts: NormalizedRequestOptions, status: number): void {
-	if (opts.proxy) return
+	// A proxied or pinned request never dialled the origin through DNS, so an alternative it
+	// advertises must not be cached for later (unpinned, unproxied) requests.
+	if (opts.proxy || resolveAddress(hostOfUrl(opts.url))) return
 	if (status === 421) {
 		forgetAltSvc(opts.url)
 		return
@@ -436,11 +439,29 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 					: null
 	})
 	const profile = opts.profile || 'chrome147-mac'
+	// curl --resolve / --connect-to: a pinned host keeps its name as the request identity but
+	// dials the installed address. A caller-supplied proxy owns DNS, so the two cannot both be
+	// honoured; an auto-selected proxy from an earlier hop is simply dropped, since the pin is
+	// the more specific instruction.
+	const pinnedAddress = resolveAddress(host)
+	if (pinnedAddress) {
+		if (opts.proxy && opts._autoProxy !== true) {
+			throw new HellojsError(
+				`resolve pins ${host} to ${pinnedAddress}, which cannot be combined with a proxy (the proxy owns DNS)`,
+				'EBADOPTS'
+			)
+		}
+		// Remember that the caller's route was "decide for me" so a later unpinned redirect hop
+		// still gets automatic routing; this hop's answer is the pin itself.
+		if (opts.proxy === undefined) opts._autoProxy = true
+		opts.proxy = null
+		opts._proxyGeneration = undefined
+	}
 	// Auto routing: `proxy` omitted means "decide for me". The decision is recomputed per hop so a
 	// redirect to a different host cannot inherit a stale proxy. `opts.proxy` holds the selected
 	// proxy for this hop; `_autoProxy` preserves the caller's "decide for me" intent across hops
-	// and outer retries.
-	const autoRouting = opts.proxy === undefined || opts._autoProxy === true
+	// and outer retries. A pinned host never takes this path: the address IS the route.
+	const autoRouting = !pinnedAddress && (opts.proxy === undefined || opts._autoProxy === true)
 	if (autoRouting) {
 		opts._autoProxy = true
 		const routed = await resolveAutoProxy(host, { signal: opts.signal })
@@ -462,10 +483,14 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	// 300ms-delayed TCP handshake (or goes straight to TCP when UDP is unavailable or a proxy is
 	// configured). h2, h3 and reusable h1 connections all enter the bounded pool.
 	const origin = originKey(url)
-	let alt = opts.proxy ? null : selectAltSvc(origin, host, port)
+	// A pinned host ignores Alt-Svc: following an advertised alternative would dial an address the
+	// caller did not pin, which defeats the point of pinning.
+	let alt = opts.proxy || pinnedAddress ? null : selectAltSvc(origin, host, port)
 	// An h3 alternative is useless without a datagram socket; fall back to the normal race.
 	if (alt?.hint === 'h3' && !udpAvailable()) alt = null
-	let dialHost = alt?.host ?? host
+	// The origin's own dial target: the pin when there is one, otherwise the URL hostname.
+	const originDialHost = pinnedAddress ?? host
+	let dialHost = alt?.host ?? originDialHost
 	let dialPort = alt?.port ?? port
 	const identityFor = (targetHost: string, targetPort: number): PoolIdentity => ({
 		originHost: host,
@@ -510,13 +535,14 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 					},
 					alt?.hint ?? null,
 					origin,
-					{ host, port }
+					{ host: originDialHost, port, sniHost: host }
 				)
 				conn = result.conn
 				usedAlternative = result.usedAlternative
 				// A failed h3 hint falls back to the origin, so the socket must be pooled under
-				// the origin dial target rather than the dead alternative's key.
-				if (!usedAlternative) identity = identityFor(host, port)
+				// the origin dial target rather than the dead alternative's key. A pinned origin
+				// keeps its address here too, or an unpinned request could reuse that socket.
+				if (!usedAlternative) identity = identityFor(originDialHost, port)
 				break
 			} catch (e) {
 				// A cached alternative may have gone away: mark it broken and let the retry use TCP.
@@ -529,8 +555,10 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 				if (opts.proxy && !opts.signal?.aborted && opts._autoProxy === true)
 					bookProxyOutcome(opts, host, 'fail')
 				// Only the automatic route reroutes. `proxy: null` means the caller has opted out of
-				// proxies for this request, and a caller-supplied proxy keeps its own verdict.
+				// proxies for this request, a caller-supplied proxy keeps its own verdict, and a
+				// pinned host's route is the address itself.
 				let canReroute =
+					!pinnedAddress &&
 					opts._autoProxy === true &&
 					attempt === 0 &&
 					!opts.signal?.aborted &&
@@ -546,7 +574,7 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 				}
 				const next = canReroute ? rerouteProxy(host, tried) : null
 				if (!next) {
-					if (blocked && opts._autoProxy === true) throw blockedTargetError(host, e)
+					if (blocked && !pinnedAddress && opts._autoProxy === true) throw blockedTargetError(host, e)
 					// Every route the pool offered has now been tried; surface that instead of the
 					// last proxy's private error. A caller-supplied proxy keeps its own diagnosis.
 					if (opts._autoProxy === true && tried.size > 0) {
@@ -562,9 +590,9 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 				opts._proxyOutcomeBooked = undefined
 				tried.add(proxyKeyOf(next.proxy))
 				alt = null
-				dialHost = host
+				dialHost = originDialHost
 				dialPort = port
-				identity = identityFor(host, port)
+				identity = identityFor(originDialHost, port)
 			}
 		}
 		if (opts.keepalive !== false && conn.alpn && conn.alpn !== 'http/1.1') {
@@ -579,7 +607,7 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	// h2 ALTSVC frames (RFC 7838 §4) carry the same information as the response header. Wire
 	// once per session; stream-level frames with an empty Origin use this connection's origin
 	// (the h2 pool is per-origin).
-	if (conn.alpn === 'h2' && conn.h2Session && !opts.proxy) wireAltSvcFrame(conn, origin)
+	if (conn.alpn === 'h2' && conn.h2Session && !opts.proxy && !pinnedAddress) wireAltSvcFrame(conn, origin)
 
 	// Build headers
 	const userHeaders: HeaderMap = headersToRecord(opts.headers)

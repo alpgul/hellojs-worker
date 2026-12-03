@@ -1,3 +1,4 @@
+import { getResolve, setResolve } from './lib/address-resolve.ts'
 import request from './lib/client.ts'
 import * as udp from './lib/h3/udp.ts'
 import { observability } from './lib/observability.ts'
@@ -22,14 +23,18 @@ const api = Object.assign(request, {
 	setProxyPool,
 	addProxy,
 	removeProxy,
-	getProxyList
+	getProxyList,
+	setResolve,
+	getResolve
 })
 
 export default api
 export { HellojsError } from './lib/errors.ts'
 export { TLS, observability, profiles, setPoolConfig, clearPool, setTrustedRoots, clearSessionTickets, udp }
 export { setProxyPool, addProxy, removeProxy, getProxyList }
+export { setResolve, getResolve }
 export type { ProxyPoolEntry } from './lib/proxy-store.ts'
+export type { ResolveEntry } from './lib/address-resolve.ts'
 export type {
 	DefaultsFn,
 	FetchInit,

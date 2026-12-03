@@ -23,9 +23,22 @@ export interface TransportResult {
 	usedAlternative: boolean
 }
 
-/** Rebuild the connect options for a TCP fallback to the ORIGIN after a bad h3 hint. */
-export function fallbackToOrigin(opts: ConnectOptions, origin: { host: string; port: number }): ConnectOptions {
-	return { ...opts, host: origin.host, port: origin.port, sniHost: origin.host, transport: 'tcp' }
+/**
+ * Rebuild the connect options for a TCP fallback to the ORIGIN after a bad h3 hint. `host` is the
+ * origin's dial target (a pin when one is installed) and `sniHost` is the name the request is
+ * identified by, so a pinned origin keeps its SNI on the fallback too.
+ */
+export function fallbackToOrigin(
+	opts: ConnectOptions,
+	origin: { host: string; port: number; sniHost?: string }
+): ConnectOptions {
+	return {
+		...opts,
+		host: origin.host,
+		port: origin.port,
+		sniHost: origin.sniHost ?? origin.host,
+		transport: 'tcp'
+	}
 }
 
 /** QUIC needs a datagram socket and cannot tunnel through an HTTP/SOCKS proxy. */
@@ -52,7 +65,7 @@ export function connectWithTransport(
 	opts: ConnectOptions,
 	hint: TransportHint = null,
 	origin?: string,
-	originEndpoint?: { host: string; port: number }
+	originEndpoint?: { host: string; port: number; sniHost?: string }
 ): Promise<TransportResult> {
 	const quic = canUseQuic(opts.proxy)
 	if (!quic || hint === 'h2' || hint === 'h1') {
