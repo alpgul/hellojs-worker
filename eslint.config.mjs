@@ -18,7 +18,7 @@ export default defineConfig(
 		// No JSON/JSONC parser is configured, and both are data rather than source.
 		'*.jsonc',
 		'leaf*.pem',
-		'leaf*.der',
+		'leaf*.der'
 	]),
 	js.configs.recommended,
 	importX.flatConfigs.recommended,
@@ -29,14 +29,14 @@ export default defineConfig(
 			sourceType: 'module',
 			globals: {
 				...globals.node,
-				...globals.nodeBuiltin,
-			},
+				...globals.nodeBuiltin
+			}
 		},
 		plugins: { unicorn },
 		settings: {
 			'import-x/resolver': {
-				node: { extensions: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'] },
-			},
+				node: { extensions: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'] }
+			}
 		},
 		rules: {
 			'no-unused-vars': ['warn', { args: 'none', varsIgnorePattern: '^_', caughtErrors: 'none' }],
@@ -63,8 +63,8 @@ export default defineConfig(
 				{
 					groups: ['builtin', 'external', 'internal', 'parent', 'sibling', 'index', 'object', 'type'],
 					'newlines-between': 'always',
-					alphabetize: { order: 'asc', caseInsensitive: true },
-				},
+					alphabetize: { order: 'asc', caseInsensitive: true }
+				}
 			],
 			'import-x/newline-after-import': 'warn',
 			'import-x/no-duplicates': 'warn',
@@ -97,8 +97,21 @@ export default defineConfig(
 			'unicorn/prefer-string-replace-all': 'warn',
 			'unicorn/require-array-sort-compare': 'warn',
 			'unicorn/switch-case-braces': 'warn',
-			'unicorn/throw-new-error': 'error',
-		},
+			'unicorn/throw-new-error': 'error'
+		}
+	},
+	{
+		// hellojs REST Studio frontend runs in the browser.
+		files: ['examples/ui/**/*.js'],
+		languageOptions: {
+			ecmaVersion: 2024,
+			sourceType: 'module',
+			globals: {
+				...globals.browser,
+				// Not in globals.browser:
+				indexedDB: 'readonly'
+			}
+		}
 	},
 	{
 		files: ['**/*.ts'],
@@ -108,19 +121,19 @@ export default defineConfig(
 		// and every rule that needs module resolution is off.
 		settings: {
 			'import-x/resolver': {
-				node: { extensions: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'] },
-			},
+				node: { extensions: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'] }
+			}
 		},
 		rules: {
 			'no-undef': 'off',
 			'no-unused-vars': 'off',
 			'@typescript-eslint/no-unused-vars': [
 				'warn',
-				{ args: 'none', varsIgnorePattern: '^_', caughtErrors: 'none' },
+				{ args: 'none', varsIgnorePattern: '^_', caughtErrors: 'none' }
 			],
 			'@typescript-eslint/consistent-type-imports': 'warn',
-			'@typescript-eslint/no-explicit-any': 'warn',
-		},
+			'@typescript-eslint/no-explicit-any': 'warn'
+		}
 	},
-	prettier,
+	prettier
 )

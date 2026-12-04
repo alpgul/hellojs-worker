@@ -1,74 +1,120 @@
-// The DO can be reached from the workers test project without any network: its control
-// routes report the pool configuration and size. Actual socket reuse is exercised by the
-// live tour (`npm run example` → /run, which reports `pooledSockets`), not by this file —
-// test/unit deliberately never dials an external origin.
-
-import { evictDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 
-import { cleanHeaders, type Env } from '../../examples/connection-do.ts'
+import { type Env } from '../../examples/connection-do.ts'
 
 const bindings = env as unknown as Env
 
-async function json(stub: DurableObjectStub, path: string): Promise<Record<string, unknown>> {
-	const res = await stub.fetch(`http://do${path}`)
+async function json<T = Record<string, unknown>>(
+	stub: DurableObjectStub,
+	path: string,
+	init?: RequestInit
+): Promise<T> {
+	const res = await stub.fetch(`http://do${path}`, init ?? { method: 'GET' })
 	expect(res.status).toBe(200)
-	return (await res.json()) as Record<string, unknown>
+	return (await res.json()) as T
 }
 
-describe('HelloConnectionDO', () => {
-	it('runs with the DO-scoped pool config (60s idle window)', async () => {
-		const stub = bindings.HELLO_POOL.getByName('config')
-		expect(await json(stub, '/__config')).toEqual({ maxSockets: 16, maxPerOrigin: 1, idleMs: 60_000 })
+type ProxyView = {
+	url: string
+	score: number
+	success: number
+	fail: number
+	lastOutcome: string | null
+	live: boolean
+}
+
+describe('StudioDO', () => {
+	it('returns meta with profiles, limits and pool config', async () => {
+		const stub = bindings.STUDIO_DO.getByName('meta')
+		const meta = await json(stub, '/api/meta')
+
+		expect(Array.isArray(meta.profiles)).toBe(true)
+		expect(meta.profiles).toContain('chrome147-mac')
+		expect(meta.defaultProfile).toBe('chrome147-mac')
+		expect(meta.allowedAnyHost).toBe(true)
+		expect(meta.limits).toEqual({
+			maxRequestBodyMb: 1,
+			maxResponseBodyMb: 2,
+			maxTimeoutMs: 120_000,
+			maxHeaders: 50
+		})
+		expect(meta.pool).toEqual({ maxSockets: 16, maxPerOrigin: 1, idleMs: 60_000 })
 	})
 
-	it('keeps the pool in memory: a fresh DO starts empty again', async () => {
-		const stub = bindings.HELLO_POOL.getByName('eviction')
-		expect(await json(stub, '/__stats')).toEqual({ pooledSockets: 0 })
-
-		await evictDurableObject(stub)
-
-		expect(await json(stub, '/__stats')).toEqual({ pooledSockets: 0 })
-		expect(await json(stub, '/__config')).toEqual({ maxSockets: 16, maxPerOrigin: 1, idleMs: 60_000 })
+	it('reports pool stats', async () => {
+		const stub = bindings.STUDIO_DO.getByName('stats')
+		const stats = await json(stub, '/api/stats')
+		expect(stats).toHaveProperty('pooledSockets')
+		expect(stats).toHaveProperty('poolStats')
+		expect(stats.poolStats).toEqual({ pooled: 0, created: 0, hits: 0 })
 	})
 
-	it('strips profile-fixed and transport headers before proxying', () => {
-		const cleaned = cleanHeaders(
-			new Headers({
-				'user-agent': 'curl/8',
-				'sec-ch-ua': '"Other"',
-				host: 'worker.example',
-				connection: 'keep-alive',
-				'x-hello-proxy': '1',
-				'cf-ray': 'abc',
-				'x-app': 'kept'
-			})
-		)
-		expect([...cleaned.keys()]).toEqual(['x-app'])
-		expect(cleaned.get('x-app')).toBe('kept')
+	it('starts with an empty proxy pool', async () => {
+		const stub = bindings.STUDIO_DO.getByName('proxies-empty')
+		const proxies = await json<ProxyView[]>(stub, '/api/proxies')
+		expect(proxies).toEqual([])
 	})
 
-	it('names route to independent DO instances', async () => {
-		const a = bindings.HELLO_POOL.getByName('a')
-		const b = bindings.HELLO_POOL.getByName('b')
-		expect(a.id.toString()).not.toBe(b.id.toString())
+	it('adds, lists and removes proxies', async () => {
+		const stub = bindings.STUDIO_DO.getByName('proxies-crud')
+
+		const add = await stub.fetch(`http://do/api/proxies`, {
+			method: 'POST',
+			body: JSON.stringify({ url: 'http://proxy:8080', authorization: 'Bearer x', keepAlive: true })
+		})
+		expect(add.status).toBe(200)
+
+		const list = await json<ProxyView[]>(stub, '/api/proxies')
+		expect(list.length).toBe(1)
+		expect(list[0].url).toBe('http://proxy:8080')
+		expect(list[0].score).toBe(0.5)
+		expect(list[0].live).toBe(true)
+
+		const del = await stub.fetch(`http://do/api/proxies`, {
+			method: 'DELETE',
+			body: JSON.stringify({ url: 'http://proxy:8080' })
+		})
+		expect(del.status).toBe(200)
+
+		const list2 = await json<ProxyView[]>(stub, '/api/proxies')
+		expect(list2).toEqual([])
 	})
 
-	it('rejects a keepalive probe without a url', async () => {
-		const stub = bindings.HELLO_POOL.getByName('keepalive-validation')
-		const res = await stub.fetch('http://do/__keepalive')
+	it('replaces the whole pool via PUT', async () => {
+		const stub = bindings.STUDIO_DO.getByName('proxies-put')
+
+		await stub.fetch(`http://do/api/proxies`, {
+			method: 'POST',
+			body: JSON.stringify({ url: 'http://proxy:8080' })
+		})
+		await stub.fetch(`http://do/api/proxies`, {
+			method: 'POST',
+			body: JSON.stringify({ url: 'http://proxy:9090' })
+		})
+
+		const replaced = await stub.fetch(`http://do/api/proxies`, {
+			method: 'PUT',
+			body: JSON.stringify({ proxies: [{ url: 'http://proxy:7070' }] })
+		})
+		expect(replaced.status).toBe(200)
+
+		const list = await json<ProxyView[]>(stub, '/api/proxies')
+		expect(list.map((p) => p.url)).toEqual(['http://proxy:7070'])
+	})
+
+	it('rejects proxy add without url', async () => {
+		const stub = bindings.STUDIO_DO.getByName('proxies-bad')
+		const res = await stub.fetch(`http://do/api/proxies`, {
+			method: 'POST',
+			body: JSON.stringify({})
+		})
 		expect(res.status).toBe(400)
 	})
 
-	it('rejects keepalive probes outside the allowlist', async () => {
-		const stub = bindings.HELLO_POOL.getByName('keepalive-validation')
-		const privateUrl = new URL('http://do/__keepalive')
-		privateUrl.searchParams.set('url', 'http://127.0.0.1/')
-		expect((await stub.fetch(privateUrl.toString())).status).toBe(403)
-
-		const unknownUrl = new URL('http://do/__keepalive')
-		unknownUrl.searchParams.set('url', 'https://example.invalid/')
-		expect((await stub.fetch(unknownUrl.toString())).status).toBe(403)
+	it('returns 404 for unknown routes', async () => {
+		const stub = bindings.STUDIO_DO.getByName('notfound')
+		const res = await stub.fetch(`http://do/api/nope`)
+		expect(res.status).toBe(404)
 	})
 })

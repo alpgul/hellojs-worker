@@ -99,6 +99,7 @@ const data = await post.json()
 - [Debugging](#debugging)
 - [API surface](#api-surface)
 - [Architecture](#architecture)
+- [REST Studio (examples/)](#rest-studio-examples)
 - [Known limitations](#known-limitations)
 - [License](#license)
 
@@ -393,98 +394,92 @@ The same caps bound the proxy-hop pool ([`proxy.keepAlive`](#reusing-the-proxy-c
 counted separately). A change applies to sockets released after the call — an already-idle
 socket keeps its existing idle timer.
 
-### Keepalive in a Worker (Durable Object)
+## REST Studio (examples/)
 
-A Worker isolate is short-lived, and a TCP socket belongs to the isolate that created it —
-it cannot be serialized into a Durable Object call or moved to another isolate. A module-scope
-pool in a Worker therefore only helps two requests that happen to land on the **same** isolate.
-To make reuse deterministic, keep the Worker stateless and let one named Durable Object own
-the client and the pool:
+`examples/worker.ts` is a small Cloudflare Worker that runs the hellojs **REST Studio** — a
+Postman-like request-builder UI served as static assets, with `/api/*` routes forwarded to a
+named `StudioDO` Durable Object that owns hellojs, its keep-alive pool and proxy pool.
 
 ```
-Worker (stateless) ──stub.fetch()──▶ Durable Object (hellojs + pool) ──▶ origin
+examples/worker.ts ──stateless──▶ StudioDO ──hellojs──▶ origin
+       │                            │
+   static UI (examples/ui)   request/pool/proxy state
 ```
 
-`examples/connection-do.ts` is that DO. `examples/worker.ts` forwards `/run` to its tour path,
-`/proxy?url=...` and `/resolve?url=...&ip=...` to their DO paths, and `/bench` / `/keepalive` to
-their own probes; the DO calls `request()` with `keepalive: true` (the default), so later calls
-reuse the live h2 session for the same origin+profile. Only requests and responses cross the
-boundary, never sockets. `wrangler.jsonc` supplies the binding, the `new_classes` migration and
-the `ALLOWED_HOSTS` variable used by the Worker's proxy guard.
-
-```jsonc
-"durable_objects": { "bindings": [{ "name": "HELLO_POOL", "class_name": "HelloConnectionDO" }] },
-"migrations": [{ "tag": "v1", "new_classes": ["HelloConnectionDO"] }],
-"vars": { "ALLOWED_HOSTS": "httpbingo.org,tls.peet.ws" }
-```
-
-The `/proxy` route is allowlisted on purpose: an unrestricted `?url=` endpoint is an open
-relay. Only `http:`/`https:`, no URL credentials, no loopback/private targets, and the hostname
-must appear in `ALLOWED_HOSTS`. The same guard is a pure function in
-`examples/proxy-policy.ts`, covered by `test/unit/proxy-policy.test.ts`.
-
-**What this does and does not promise:**
-
-- The pool is **in-memory**, not durable. Eviction, a crash, or an idle DO drops it; the next
-  request handshakes again. An open socket keeps the DO resident for up to 15 minutes, then
-  normal eviction rules resume. `evictDurableObject()` in `test/unit/durable-object.test.ts`
-  demonstrates the reset.
-- The example calls `setPoolConfig({ idleMs: 60_000 })` inside the DO to widen the reuse window
-  from the library's 15s default. A longer idle window costs DO duration time while the socket
-  sits open.
-- A Durable Object is single-threaded, and hellojs does pure-JS TLS plus h2 framing on that
-  thread. CPU work blocks the object's other requests; a single global DO maximizes reuse but
-  is also a single point of contention. Shard by `getByName()` if CPU becomes the bottleneck —
-  each shard then has its own pool.
-- Every request pays for a DO fetch and, while sockets stay open, DO duration. Compare that
-  against the handshake latency the pool saves before adopting this in production.
-
-`GET /run` reports `pooledSockets` (one per origin+profile; one-shot requests never
-join the pool) so the reuse is observable from the test page. The four slowest scenarios
-(external fingerprint host, redirect chain, cookie redirect, h3 fallback) spend most of their
-time on network round trips; `GET /run?fast=1` runs four representative scenarios instead
-(GET, POST json, custom headers, status), which is the useful mode for a local smoke test.
-Every scenario is a live request, so even a plain GET can take 20 s when the upstream is slow.
-The test page exposes the same choice as a checkbox.
-
-For an apples-to-apples latency check, `GET /bench?url=https%3A%2F%2Fhttpbingo.org%2Fget&n=5`
-runs the same URL five times sequentially in three modes: the Worker's native `fetch()`, hellojs
-through the DO with `keepalive: false`, and hellojs with `keepalive: true`. Each hellojs run
-starts from an empty pool and the response reports per-request times, totals and medians plus
-the final pool size. `&mode=native|false|true` isolates one mode.
-
-**Keep-alive probes.** `GET /keepalive?url=...&mode=paired` sends two sequential origin requests
-inside **one** DO fetch; `mode=single` sends one. Two separate `mode=single` Worker requests to
-the same DO (the first with `reset=1`) show whether the pool survives between calls; a `slot`
-parameter separates concurrent probes into their own named DOs. The JSON report carries the
-cumulative counters from `poolStats()` — `created` counts new connections, `hits` counts pooled
-hand-outs. `created: 1, hits: 1` in `paired` proves the second request reused the first one's
-socket; `created: 0, hits: 1` on the second `single` call proves the DO kept that socket across
-Worker requests. The test page exposes both scenarios as buttons.
-
-**Origin IP pinning.** `GET /resolve?url=https%3A%2F%2Fexample.com%2F&ip=104.20.23.154` validates
-the target against `ALLOWED_HOSTS`, opens a **fresh named DO for that submission**, installs
-`setResolve([host:ip])`, sends one request and clears the pin in a `finally`. A new DO is required
-because `setResolve` is isolate-global: a shared DO would pin concurrent `/proxy` traffic too. The
-JSON answer reports the origin status, the dialled address and the SNI/authority hostname; the test
-page exposes the same flow as a form. Only public IP literals are accepted. The address is not
-stable — `dig +short example.com` before trying the route.
-
-The automated version needs `npm run example` running first:
+### Run it locally
 
 ```sh
-WORKER_URL=http://127.0.0.1:8787 npm run test:network -- test/integration/worker-do-keepalive.test.ts
+# Build typecheck / lint / format first (optional but recommended)
+npm run typecheck && npm run lint && npm run format:check
+
+# Start wrangler dev; the UI is served at http://127.0.0.1:8787
+npm run example
 ```
 
-`httpbingo.org` is deliberately the default target even though it is the jitteriest one — the
-assertions read counters, not latency. Set `KEEPALIVE_TARGET` to retarget.
+Open `http://127.0.0.1:8787/` in your browser. No auth or token is required — it is intended
+for local use only.
 
-`httpbingo.org` is far too jittery to benchmark against (a direct `curl` ranged from 1 s to
-30 s between consecutive calls), and it made hellojs look slower than native fetch. Against a
-stable target (`GET /bench?url=https%3A%2F%2Fapi.github.com%2F&n=5`), two consecutive runs
-gave medians of **~70–85 ms** for hellojs with keepalive, **~420–440 ms** with keepalive off,
-and **~290–550 ms** for native fetch — keepalive reuses one h2 socket (`pooledSockets: 1`) and
-is 4–5× faster than either one-shot path. Compare medians across repeated runs, not totals.
+### Routes
+
+| Route           | Method              | Description                                                                  |
+| --------------- | ------------------- | ---------------------------------------------------------------------------- |
+| `/api/meta`     | GET                 | Profiles, default profile, pool config, limits, IP list URL                  |
+| `/api/request`  | POST                | Execute one hellojs request (forwarded to StudioDO)                          |
+| `/api/proxies`  | GET/POST/PUT/DELETE | Proxy pool CRUD (forwarded to StudioDO)                                      |
+| `/api/stats`    | GET                 | Pooled socket counters (`pooledSockets`, `created`, `hits`)                  |
+| `/api/ip-list`  | GET                 | Fetch + parse `https://zip.cm.edu.kg/all.txt` (native `fetch`, 10 min cache) |
+| everything else | —                   | Static SPA assets from `examples/ui`                                         |
+
+`wrangler.jsonc` wires the `STUDIO_DO` binding, sets `ALLOW_ANY_HOST=true` (any public host is
+allowed; private/loopback targets are rejected) and `IP_LIST_URL`.
+
+### What's in the UI
+
+**Request** — URL, method (GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS), headers, query params,
+body (none/JSON/text/form), proxy (direct/auto/manual), resolve pins (curl `--resolve` style),
+profile, keepalive, redirect, verify TLS, timeout, retry limit.
+
+**Response** — status, headers, body (text/JSON/base64), timing (queue/headers/TTFB/download/
+total), connection (protocol/ALPN/cipher/key exchange/JA4/server IP/cert), echoed request and a
+copyable cURL snippet.
+
+**History** — every executed request is stored client-side in IndexedDB (max ~200 entries,
+2 MB body cap, in-memory fallback). Click an entry to restore all its settings and re-show the
+response; single-select delete, multi-select bulk delete, clear all.
+
+**IP pool** — loads `https://zip.cm.edu.kg/all.txt` (native `fetch`, parsed/deduped into
+`IP:PORT#COUNTRY` entries, private IPs filtered) when the Resolve/IP Pool tab first opens;
+filter by country, search IP/port, show more/random. Clicking "Use as resolve" sets a
+`setResolve` pin for the URL host and applies the list port to the URL. These are Cloudflare
+edge IPs: use as resolve for Cloudflare-hosted targets; other targets may fail TLS certificate
+validation.
+
+### Policy
+
+- Any public host is allowed for the studio. Private/loopback targets are rejected (`403`).
+- Request body capped at 1 MB, response body at 2 MB, timeout at 120 s, max 50 headers.
+- `setResolve` is isolate-global; the StudioDO serializes studio requests and clears the pin
+  in a `finally`, so no pin leaks across concurrent calls.
+- History lives in the browser (IndexedDB), not on the server.
+- The proxy pool is persisted in the DO's storage (survives eviction); resolve pins are not.
+
+### Keep-alive in the Studio DO
+
+`examples/connection-do.ts` is the `StudioDO`. One named Durable Object keeps hellojs + the
+keep-alive pool resident, so socket reuse is deterministic across Worker calls. `GET /api/stats`
+reports `pooledSockets` and `poolStats` (created/hits) so reuse is observable.
+
+For a live keep-alive smoke test, start `npm run example` and run:
+
+```sh
+WORKER_URL=http://127.0.0.1:8787 npm run test:integration -- test/integration/worker-studio-keepalive.test.ts
+```
+
+The assertions read pool counters, not latency, so the jittery default target
+(`https://httpbingo.org/get`) is fine; set `KEEPALIVE_TARGET` to retarget.
+
+**Open-relay warning:** the studio lets any public host be requested. Do not expose this Worker
+to the public internet without an access gate in front of it.
 
 ---
 
@@ -932,16 +927,9 @@ With no provider configured the seam resolves to `dgram`, so Node needs no setup
 Worker is stateless and imports no TLS code; the Durable Object it forwards to has no outbound
 UDP, so it takes HTTP/3 off the table at module scope, installs the generated Mozilla root
 bundle from `examples/root-certificates.ts` (workerd ships no roots), and still serves
-every request over TCP + TLS. Open the URL wrangler prints and the Worker serves its
-run-test page (`/run-test.html`): one button runs all fourteen scenarios from
-`examples/scenarios.ts` concurrently inside the DO and colors each result; `GET /run` answers
-the same report as JSON, plus a `pooledSockets` count. See
-[Keepalive in a Worker](#keepalive-in-a-worker-durable-object).
-
-`examples/node.ts` is the same tour on Node: `npm run example:node` runs all fourteen
-scenarios concurrently and prints the report. Node needs no module-scope setup — it has a
-real `node:dgram` transport (so the QUIC/TCP race actually attempts h3), a built-in trust
-store, and Node 24.21+ supplies ML-KEM through `node:crypto.webcrypto`.
+every request over TCP + TLS. Open the URL wrangler prints and the Worker serves the
+REST Studio UI: request builder, response inspection/timing, proxy pool, resolve pins and
+right-side history. See [REST Studio (examples/)](#rest-studio-examples).
 
 `wrangler.jsonc` is the single source of truth for the runtime config:
 `compatibility_date` plus `nodejs_compat` (for the `node:` modules hellojs uses) and

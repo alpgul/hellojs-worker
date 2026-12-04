@@ -12,7 +12,7 @@ export type PinAddressResult = { ok: true; address: string } | { ok: false; stat
 const PRIVATE_V4 = /^(?:0|10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./
 const PRIVATE_V6 = /^(?:::1|fc[0-9a-f]*:|fd[0-9a-f]*:|fe80:)/i
 
-function isPrivateHost(hostname: string): boolean {
+export function isPrivateHost(hostname: string): boolean {
 	const host = hostname.replaceAll(/^\[|\]$/g, '').toLowerCase()
 	if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true
 	if (PRIVATE_V4.test(host)) return true

@@ -1,14 +1,22 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "hellojs-example",
+  "name": "hellojs-studio",
   "main": "examples/worker.ts",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
   "durable_objects": {
-    "bindings": [{ "name": "HELLO_POOL", "class_name": "HelloConnectionDO" }]
+    "bindings": [{ "name": "STUDIO_DO", "class_name": "StudioDO" }]
   },
-  "migrations": [{ "tag": "v1", "new_classes": ["HelloConnectionDO"] }],
+  "migrations": [{ "tag": "v2", "new_classes": ["StudioDO"] }],
+  "assets": {
+    "directory": "./examples/ui",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application"
+  },
   "vars": {
-    "ALLOWED_HOSTS": "httpbingo.org,tls.peet.ws,api.github.com,example.com"
+    "ALLOW_ANY_HOST": "true",
+    "IP_LIST_URL": "https://zip.cm.edu.kg/all.txt"
   }
 }

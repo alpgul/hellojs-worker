@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light" />
+		<title>hellojs REST Studio</title>
+		<link rel="stylesheet" href="styles.css" />
+	</head>
+	<body>
+		<header class="shell-header">
+			<div class="brand">
+				<span class="brand-mark" aria-hidden="true">h</span>
+				<div class="brand-text">
+					<h1>hellojs <span class="sub">REST Studio</span></h1>
+					<p class="brand-tag">Fingerprint-aware HTTP client</p>
+				</div>
+			</div>
+			<div class="header-right">
+				<span class="chip" id="status-chip">idle</span>
+			</div>
+		</header>
+
+		<main class="shell">
+			<!-- ============================ REQUEST BUILDER ============================ -->
+			<section class="panel builder" id="builder">
+				<div class="panel-head">
+					<span class="panel-title">Request</span>
+					<span class="panel-hint">Build · pin · send</span>
+				</div>
+				<div class="panel-body">
+					<div class="request-top">
+						<select id="method" class="method-select" aria-label="HTTP method"></select>
+						<input
+							type="text"
+							id="url"
+							placeholder="https://example.com/path"
+							spellcheck="false"
+							autocomplete="off"
+							inputmode="url"
+							aria-label="Request URL"
+						/>
+						<button id="send" class="btn-send" type="button">Send</button>
+					</div>
+
+					<div class="tabs" role="tablist" aria-label="Request settings">
+						<button class="tab active" type="button" data-tab="params">Params</button>
+						<button class="tab" type="button" data-tab="headers">Headers</button>
+						<button class="tab" type="button" data-tab="body">Body</button>
+						<button class="tab" type="button" data-tab="proxy">Proxy</button>
+						<button class="tab" type="button" data-tab="resolve">Resolve / IP Pool</button>
+						<button class="tab" type="button" data-tab="options">Options</button>
+					</div>
+
+					<!-- Params -->
+					<div class="tabpanel active" id="tab-params">
+						<div class="kv-table params-table">
+							<div class="kv-header"><span>Name</span><span>Value</span><span></span></div>
+							<div class="kv-body" id="params-rows"></div>
+						</div>
+						<button class="btn-add" id="add-param" type="button">+ Add param</button>
+						<p class="hint">Query parameters are appended to the URL.</p>
+					</div>
+
+					<!-- Headers -->
+					<div class="tabpanel" id="tab-headers">
+						<div class="kv-table headers-table">
+							<div class="kv-header">
+								<span>Name</span><span>Value</span><span class="kv-enable">On</span><span></span>
+							</div>
+							<div class="kv-body" id="headers-rows"></div>
+						</div>
+						<button class="btn-add" id="add-header" type="button">+ Add header</button>
+						<p class="hint">
+							Disable a header to omit it. user-agent / sec-ch-ua* are managed by the profile.
+						</p>
+					</div>
+
+					<!-- Body -->
+					<div class="tabpanel" id="tab-body">
+						<label class="field-label" for="bodyType">Body type</label>
+						<select id="bodyType">
+							<option value="none">None</option>
+							<option value="json">JSON</option>
+							<option value="text">Text</option>
+							<option value="form">x-www-form-urlencoded</option>
+						</select>
+						<textarea id="body" placeholder="Request body…" spellcheck="false"></textarea>
+						<div class="btn-row">
+							<button class="btn-add" id="format-json" type="button">Format JSON</button>
+							<button class="btn-add" id="validate-json" type="button">Validate JSON</button>
+						</div>
+						<p class="hint">Content-Type is set automatically for JSON and form bodies.</p>
+					</div>
+
+					<!-- Proxy -->
+					<div class="tabpanel" id="tab-proxy">
+						<label class="field-label" for="proxyMode">Proxy mode</label>
+						<select id="proxyMode">
+							<option value="direct">Direct (no proxy)</option>
+							<option value="auto">Auto (hellojs decides)</option>
+							<option value="manual">Manual proxy</option>
+						</select>
+						<div id="proxy-manual" class="proxy-section" hidden>
+							<label class="field-label" for="proxyUrl">Proxy URL</label>
+							<input
+								id="proxyUrl"
+								placeholder="http://proxy:8080"
+								spellcheck="false"
+								autocomplete="off"
+							/>
+							<label class="field-label" for="proxyAuth">Authorization</label>
+							<input
+								id="proxyAuth"
+								placeholder="Bearer … or Basic …"
+								spellcheck="false"
+								autocomplete="off"
+							/>
+							<label class="field-label" for="proxyHeaders">Extra CONNECT headers (JSON)</label>
+							<input
+								id="proxyHeaders"
+								placeholder='{"x-tenant":"acme"}'
+								spellcheck="false"
+								autocomplete="off"
+							/>
+							<label class="ck-row"
+								><input type="checkbox" id="proxyKeepAlive" checked /> Keep proxy connection
+								alive</label
+							>
+						</div>
+						<div class="panel-divider">Proxy pool</div>
+						<div class="kv-table proxy-table">
+							<div class="kv-header">
+								<span>URL</span><span>Score</span><span>OK</span><span>Fail</span><span></span>
+							</div>
+							<div class="kv-body" id="proxy-pool-rows"></div>
+						</div>
+						<div class="btn-row">
+							<button class="btn-add" id="add-proxy" type="button">+ Add proxy</button>
+							<button class="btn-add" id="refresh-proxies" type="button">↻ Refresh</button>
+						</div>
+						<p class="hint">
+							Pool is persisted in the Durable Object. "Auto" lets hellojs route automatically.
+						</p>
+					</div>
+
+					<!-- Resolve / IP Pool -->
+					<div class="tabpanel" id="tab-resolve">
+						<label class="field-label">Resolve pins (curl --resolve)</label>
+						<div class="kv-table resolve-table">
+							<div class="kv-header">
+								<span>Host</span><span>Address</span><span>Source</span><span></span>
+							</div>
+							<div class="kv-body" id="resolve-rows"></div>
+						</div>
+						<div class="btn-row">
+							<button class="btn-add" id="add-resolve" type="button">+ Add resolve</button>
+							<button class="btn-add" id="use-url-host" type="button">Use URL host</button>
+						</div>
+						<p class="hint">
+							Pins only the dial address. SNI, Host and certificate validation keep the URL host.
+						</p>
+
+						<div class="panel-divider">
+							IP pool — <span id="ip-source-label">zip.cm.edu.kg/all.txt</span>
+						</div>
+						<div class="ip-toolbar">
+							<select id="ip-country" aria-label="Country filter"></select>
+							<input
+								type="search"
+								id="ip-search"
+								placeholder="Search IP or port…"
+								spellcheck="false"
+								autocomplete="off"
+							/>
+							<button class="btn-add" id="ip-random" type="button">Random from filter</button>
+						</div>
+						<div class="ip-table-wrap">
+							<table class="ip-table">
+								<thead>
+									<tr>
+										<th>IP</th>
+										<th>Country</th>
+										<th>Ports</th>
+										<th>Action</th>
+									</tr>
+								</thead>
+								<tbody id="ip-rows"></tbody>
+							</table>
+						</div>
+						<div class="ip-footer">
+							<span class="ip-count" id="ip-count"></span>
+							<button class="btn-add" id="ip-more" type="button" hidden>Show more</button>
+						</div>
+						<p class="hint ip-warning">
+							These are Cloudflare edge IPs. Use as resolve for Cloudflare-hosted targets; other targets
+							may fail TLS certificate validation.
+						</p>
+					</div>
+
+					<!-- Options -->
+					<div class="tabpanel" id="tab-options">
+						<label class="field-label" for="profile">Profile</label>
+						<select id="profile"></select>
+						<label class="ck-row"
+							><input type="checkbox" id="keepalive" checked /> keepalive (reuse pooled connection)</label
+						>
+						<label class="field-label" for="redirect">Redirect</label>
+						<select id="redirect">
+							<option value="follow">Follow</option>
+							<option value="manual">Manual</option>
+							<option value="error">Error on redirect</option>
+						</select>
+						<label class="ck-row"
+							><input type="checkbox" id="verifyTLS" checked /> Verify TLS certificate</label
+						>
+						<div class="field-row">
+							<label class="field-label" for="timeoutMs">Timeout (ms)</label>
+							<input type="number" id="timeoutMs" placeholder="120000" min="0" max="120000" />
+						</div>
+						<label class="field-label" for="retryLimit">Retry limit</label>
+						<input type="number" id="retryLimit" value="0" min="0" max="10" />
+						<p class="hint">Timeout is applied as an AbortSignal. Retry limit counts transient failures.</p>
+					</div>
+				</div>
+			</section>
+
+			<!-- ============================ RESPONSE ============================ -->
+			<section class="panel response" id="response">
+				<div class="panel-head">
+					<span class="panel-title">Response</span>
+					<span class="panel-hint">Inspect body, headers and timing</span>
+				</div>
+				<div class="status-bar" id="status-bar" hidden>
+					<span class="status-pill" id="status-pill">–</span>
+					<span id="status-time">– ms</span>
+					<span id="status-bytes">– B</span>
+					<span id="status-proto">–</span>
+					<span id="status-tls">–</span>
+				</div>
+				<div class="tabs" role="tablist" aria-label="Response views">
+					<button class="tab active" type="button" data-tab="res-body">Body</button>
+					<button class="tab" type="button" data-tab="res-headers">Headers</button>
+					<button class="tab" type="button" data-tab="res-timing">Timing</button>
+					<button class="tab" type="button" data-tab="res-connection">Connection</button>
+					<button class="tab" type="button" data-tab="res-request">Request</button>
+				</div>
+				<div class="panel-body">
+					<div class="tabpanel active" id="tab-res-body">
+						<div class="copy-wrap">
+							<button class="btn-copy" id="copy-body" type="button">Copy</button
+							><button class="btn-copy" id="download-body" type="button">Download</button>
+						</div>
+						<pre id="res-body-text"></pre>
+					</div>
+					<div class="tabpanel" id="tab-res-headers">
+						<div class="copy-wrap">
+							<button class="btn-copy" id="copy-res-headers" type="button">Copy all</button>
+						</div>
+						<div class="kv-table">
+							<div class="kv-header"><span>Name</span><span>Value</span></div>
+							<div class="kv-body" id="res-headers-rows"></div>
+						</div>
+					</div>
+					<div class="tabpanel" id="tab-res-timing">
+						<div class="timing-grid" id="timing-grid"></div>
+						<div class="panel-divider">Event log</div>
+						<pre id="event-log"></pre>
+					</div>
+					<div class="tabpanel" id="tab-res-connection">
+						<div class="kv-table">
+							<div class="kv-header"><span>Property</span><span>Value</span></div>
+							<div class="kv-body" id="connection-rows"></div>
+						</div>
+					</div>
+					<div class="tabpanel" id="tab-res-request">
+						<div class="kv-table">
+							<div class="kv-header"><span>Property</span><span>Value</span></div>
+							<div class="kv-body" id="request-rows"></div>
+						</div>
+						<div class="btn-row">
+							<button class="btn-add" id="copy-curl" type="button">Copy as cURL</button>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<!-- ============================ HISTORY ============================ -->
+			<section class="panel history" id="history">
+				<div class="panel-head">
+					<span class="panel-title">History</span>
+					<button id="new-request" class="btn-ghost" type="button">New request</button>
+				</div>
+				<div class="panel-body">
+					<div class="history-search-wrap">
+						<input type="search" id="history-search" placeholder="Filter history…" spellcheck="false" />
+					</div>
+					<div class="history-list" id="history-list"></div>
+					<div class="history-actions">
+						<span class="history-count" id="history-count"></span>
+						<button id="clear-history" class="btn-danger-ghost" type="button">Clear all</button>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<template id="history-entry">
+			<div class="history-entry" data-id="">
+				<div class="he-left">
+					<span class="he-method">GET</span>
+					<span class="he-url">https://example.com/</span>
+				</div>
+				<div class="he-mid">
+					<span class="he-status">200</span>
+					<span class="he-time">120 ms</span>
+				</div>
+				<div class="he-right">
+					<button class="btn-del" type="button" title="Delete entry" aria-label="Delete entry">Delete</button>
+				</div>
+			</div>
+		</template>
+
+		<div class="toasts" id="toasts" aria-live="polite"></div>
+
+		<script type="module" src="app.js"></script>
+	</body>
+</html>

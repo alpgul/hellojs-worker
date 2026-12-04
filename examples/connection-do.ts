@@ -1,266 +1,435 @@
-// Durable Object that owns the hellojs keep-alive pool.
+// Studio Durable Object — owns the hellojs client, keep-alive pool, proxy pool
+// and per-request resolve pins for the hellojs REST Studio.
 //
-// A Worker isolate is short-lived and a TCP socket cannot be handed from one isolate to
-// another, so a module-scope pool in the Worker only helps requests that happen to land on
-// the same isolate. Routing every request through one named Durable Object gives the pool a
-// single long-lived home: the Worker stays stateless, the sockets stay here.
+// Worker (stateless) ──stub.fetch()──▶ StudioDO (hellojs + pool) ──▶ origin
 //
-// This is "long-lived", not "durable": the pool is in-memory. Eviction or a crash drops it
-// and the next request handshakes again. An open socket keeps the DO resident for at most 15
-// minutes, after which the normal eviction rules apply.
+// The Worker is intentionally dumb: it validates nothing and only routes
+// /api/meta, /api/request and /api/proxies to this DO. All policy, validation
+// and timing live here.
 
 import { DurableObject } from 'cloudflare:workers'
 
-import request, { setPoolConfig, type RequestOptions } from '../index.ts'
-import { clearPool, getPoolConfig, pooledCount, poolStats } from '../lib/pool.ts'
+import request, { setPoolConfig } from '../index.ts'
+import { observability } from '../lib/observability.ts'
+import { getPoolConfig, pooledCount, poolStats } from '../lib/pool.ts'
+import { wilsonLower } from '../lib/proxy-score.ts'
+import { type ConnSummary } from '../lib/tls-summary.ts'
 
-import { resolvePinAddress, resolveProxyTarget } from './proxy-policy.ts'
 import roots from './root-certificates.ts'
-import { runScenario, type ScenarioResult } from './scenario-runner.ts'
-import { scenarios } from './scenarios.ts'
+import {
+	validatePayload,
+	buildRequestOptions,
+	resolveStudioTarget,
+	connectionFromSummary,
+	type StudioRequestPayload,
+	type StudioExecuteResult,
+	type StudioMeta,
+	DEFAULT_PROFILE,
+	MAX_RESPONSE_BODY_MB
+} from './studio-spec.ts'
 
-import type { KeepaliveProbe, KeepaliveStep } from './keepalive-report.ts'
-
-// Module scope: once per DO isolate, before any request arrives. The Worker no longer
-// imports hellojs at all, so these fixes belong here now.
+// One named DO holds the keep-alive pool so socket reuse is deterministic across
+// Worker calls. Set once per isolate.
 request.udp.setUdpProvider(null)
 request.setTrustedRoots(roots)
-
-// Widen the reuse window beyond the library default (15s). A socket parked for 60s is still
-// available to the next call; past that it closes itself. Trade-off: an idle socket keeps
-// this DO in memory and incurs duration charges.
 setPoolConfig({ idleMs: 60_000 })
 
-const TOUR_PATH = '/__tour'
-const STATS_PATH = '/__stats'
-const CONFIG_PATH = '/__config'
-const CLEAR_PATH = '/__clear'
-const KEEPALIVE_PATH = '/__keepalive'
-const RESOLVE_PATH = '/__resolve'
-const KEEPALIVE_HEADER = 'x-hello-keepalive'
-const MAX_PROBE_REQUESTS = 5
+/** One persisted proxy slot. */
+interface StoredProxy {
+	url: string
+	authorization?: string | null
+	headers?: Record<string, string> | null
+	keepAlive: boolean
+	success: number
+	fail: number
+	lastOutcome: 'ok' | 'fail' | null
+	addedAt: string
+}
 
-// A profile pins its browser identity headers: passing a client's own values through makes
-// hellojs reject the request with EHEADERFIXED (and would defeat the fingerprint anyway).
-// This is the union of the fixed headers declared by the bundled profiles.
-const FIXED_HEADERS = new Set(['user-agent', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform'])
-
-// Never forward transport headers or our own control header to the origin.
-const HOP_BY_HOP = new Set([
-	'host',
-	'connection',
-	'keep-alive',
-	'proxy-connection',
-	'proxy-authenticate',
-	'proxy-authorization',
-	'te',
-	'trailer',
-	'transfer-encoding',
-	'upgrade'
-])
-const INTERNAL_PREFIXES = ['cf-', 'x-hello-']
-
-export function cleanHeaders(headers: Headers): Headers {
-	const out = new Headers()
-	for (const [name, value] of headers) {
-		const lower = name.toLowerCase()
-		if (
-			HOP_BY_HOP.has(lower) ||
-			FIXED_HEADERS.has(lower) ||
-			INTERNAL_PREFIXES.some((prefix) => lower.startsWith(prefix))
-		)
-			continue
-		out.set(name, value)
-	}
-	return out
+/** Public view of one proxy slot, as returned by GET /api/proxies. */
+interface ProxyView {
+	url: string
+	success: number
+	fail: number
+	score: number
+	lastOutcome: 'ok' | 'fail' | null
+	live: boolean
 }
 
 export interface Env {
-	HELLO_POOL: DurableObjectNamespace<HelloConnectionDO>
-	ALLOWED_HOSTS: string
+	STUDIO_DO: DurableObjectNamespace<StudioDO>
+	ALLOW_ANY_HOST?: string
+	IP_LIST_URL?: string
 }
 
-/** What the /resolve form reports after one pinned request. */
-export interface ResolveProbe {
-	url: string
-	host: string
-	address: string
-	sni: string
-	authority: string
-	status: number
-	ms: number
-	bodyPreview: string
-}
+export class StudioDO extends DurableObject<Env> {
+	private proxies: StoredProxy[] = []
 
-/** The DO keeps the same report shape the HTML page already renders. */
-export interface TourReport {
-	h3Available: boolean
-	total: number
-	passed: number
-	failed: number
-	durationMs: number
-	pooledSockets: number
-	fast: boolean
-	skipped: number[]
-	results: ScenarioResult[]
-}
-
-// Fast mode keeps four representative scenarios (GET, POST json, custom headers, status
-// policy) and skips the rest. Every scenario is a live internet round trip, and even a plain
-// GET can take 20s when the upstream is having a bad moment — fewer requests is the only
-// reliable way to keep a local smoke test quick.
-const FAST_SCENARIOS = new Set([2, 4, 6, 7])
-
-export class HelloConnectionDO extends DurableObject<Env> {
-	override async fetch(req: Request): Promise<Response> {
-		const path = new URL(req.url).pathname
-		if (path === TOUR_PATH) return this.tour(new URL(req.url).searchParams.get('fast') === '1')
-		if (path === STATS_PATH) return Response.json({ pooledSockets: pooledCount() })
-		if (path === CONFIG_PATH) return Response.json(getPoolConfig())
-		if (path === CLEAR_PATH) {
-			clearPool('bench-reset')
-			return Response.json({ pooledSockets: pooledCount() })
-		}
-		if (path === KEEPALIVE_PATH) return this.keepaliveProbe(req)
-		if (path === RESOLVE_PATH) return this.resolveProbe(req)
-		return this.proxy(req)
-	}
-
-	private async tour(fast: boolean): Promise<Response> {
-		const t0 = Date.now()
-		const skipped = fast ? scenarios.filter((s) => !FAST_SCENARIOS.has(s.id)).map((s) => s.id) : []
-		const selected = fast ? scenarios.filter((s) => FAST_SCENARIOS.has(s.id)) : scenarios
-		const results = await Promise.all(selected.map(runScenario))
-		const passed = results.filter((row) => row.ok).length
-		const report: TourReport = {
-			h3Available: request.udp.udpAvailable(),
-			total: results.length,
-			passed,
-			failed: results.length - passed,
-			durationMs: Date.now() - t0,
-			// One pooled socket per origin+profile; h3 and one-shot requests never join it.
-			pooledSockets: pooledCount(),
-			fast,
-			skipped,
-			results
-		}
-		return Response.json(report)
-	}
-
-	private originInit(req: Request, keepalive: boolean): RequestOptions {
-		const init: RequestOptions = {
-			// Fetch exposes the verb as a plain string; hellojs types it as the registered-method union.
-			method: req.method as NonNullable<RequestOptions['method']>,
-			headers: cleanHeaders(req.headers),
-			signal: req.signal,
-			// This is the whole point of the DO: every hop reuses the live h2 session.
-			keepalive
-		}
-		if (req.body) init.body = req.body
-		return init
-	}
-
-	private async proxy(req: Request): Promise<Response> {
-		// Only the Worker may set this: cleanHeaders() strips x-hello-* before the origin sees it.
-		const keepalive = req.headers.get(KEEPALIVE_HEADER) !== 'false'
-		const res = await request(req.url, this.originInit(req, keepalive))
-		return new Response(res.body, {
-			status: res.status,
-			statusText: res.statusText,
-			headers: cleanHeaders(res.headers)
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env)
+		ctx.blockConcurrencyWhile(async () => {
+			const stored = await this.ctx.storage.get<StoredProxy[]>('proxies')
+			this.proxies = stored ?? []
 		})
 	}
 
-	private async runProbeSteps(options: {
-		url: string
-		n: number
-		keepalive: boolean
-		signal: AbortSignal
-	}): Promise<KeepaliveStep[]> {
-		const steps: KeepaliveStep[] = []
-		for (let index = 1; index <= options.n; index++) {
-			const t0 = Date.now()
-			const originRequest = new Request(options.url, { method: 'GET', signal: options.signal })
-			const res = await request(originRequest.url, this.originInit(originRequest, options.keepalive))
-			// A socket only returns to the pool once its response body has been consumed.
-			await res.arrayBuffer()
-			steps.push({ index, status: res.status, ms: Date.now() - t0, pooledSockets: pooledCount() })
+	override async fetch(req: Request): Promise<Response> {
+		const url = new URL(req.url)
+		const path = url.pathname
+
+		if (path === '/api/meta') {
+			return this.handleMeta()
 		}
-		return steps
+		if (path === '/api/stats') {
+			return this.handleStats()
+		}
+		if (path === '/api/request' && req.method === 'POST') {
+			return this.handleRequest(req)
+		}
+		if (path === '/api/proxies') {
+			return this.handleProxies(req)
+		}
+		return new Response('not found', { status: 404 })
 	}
 
-	private async keepaliveProbe(req: Request): Promise<Response> {
-		const params = new URL(req.url).searchParams
-		const target = resolveProxyTarget(params.get('url'), this.env.ALLOWED_HOSTS)
-		if (!target.ok) return new Response(target.message, { status: target.status })
+	// ------------------------------------------------------------------ meta
 
-		const n = Math.max(1, Math.min(MAX_PROBE_REQUESTS, Number(params.get('n')) || 1))
-		const keepalive = params.get('keepalive') !== 'false'
-		if (params.get('reset') === '1') clearPool('keepalive-probe-reset')
-
-		const before = poolStats()
-		const t0 = Date.now()
-		const steps = await this.runProbeSteps({ url: target.url.toString(), n, keepalive, signal: req.signal })
-		const after = poolStats()
-		const probe: KeepaliveProbe = {
-			url: target.url.toString(),
-			n,
-			keepalive,
-			steps,
-			pooledSocketsBefore: before.pooled,
-			pooledSocketsAfter: after.pooled,
-			poolStatsBefore: before,
-			poolStatsAfter: after,
-			// A hand-out means a previous request left a live socket behind.
-			reused: after.hits > before.hits,
-			ms: Date.now() - t0
-		}
-		return Response.json(probe)
-	}
-
-	private async resolveProbe(req: Request): Promise<Response> {
-		const params = new URL(req.url).searchParams
-		// Both inputs are re-checked here: the Worker already validated them, but this DO route
-		// is also reachable by anyone who can name the DO, and a pin bypasses DNS entirely.
-		const target = resolveProxyTarget(params.get('url'), this.env.ALLOWED_HOSTS)
-		if (!target.ok) return Response.json({ error: target.message }, { status: target.status })
-		const pin = resolvePinAddress(params.get('ip'))
-		if (!pin.ok) return Response.json({ error: pin.message }, { status: pin.status })
-
-		// URL.hostname keeps the brackets around IPv6; setResolve() wants the bare literal.
-		const host = target.url.hostname.replaceAll(/^\[|\]$/g, '')
-		const t0 = Date.now()
-		// setResolve is isolate-global. The Worker gives every submission its own DO, so this
-		// map has no other consumers; the finally still guarantees the pin cannot outlive the
-		// request if this DO is ever reached again.
-		request.setResolve([`${host}:${pin.address}`])
-		try {
-			const res = await request(target.url.toString(), {
-				headers: { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
-				keepalive: false,
-				signal: req.signal
-			})
-			const body = await res.text()
-			const probe: ResolveProbe = {
-				url: target.url.toString(),
-				host,
-				address: pin.address,
-				sni: host,
-				authority: host,
-				status: res.status,
-				ms: Date.now() - t0,
-				bodyPreview: body.slice(0, 200)
+	private handleMeta(): Response {
+		return Response.json({
+			profiles: request.profiles.list(),
+			defaultProfile: DEFAULT_PROFILE,
+			allowedAnyHost: this.env.ALLOW_ANY_HOST === 'true',
+			ipListUrl: this.env.IP_LIST_URL ?? null,
+			pool: getPoolConfig(),
+			limits: {
+				maxRequestBodyMb: 1,
+				maxResponseBodyMb: MAX_RESPONSE_BODY_MB,
+				maxTimeoutMs: 120_000,
+				maxHeaders: 50
 			}
-			return Response.json(probe)
+		} satisfies StudioMeta)
+	}
+
+	// --------------------------------------------------------------- stats
+
+	private handleStats(): Response {
+		return Response.json({ pooledSockets: pooledCount(), poolStats: poolStats() })
+	}
+
+	// --------------------------------------------------------------- request
+
+	private async handleRequest(req: Request): Promise<Response> {
+		let payload: StudioRequestPayload
+		try {
+			payload = validatePayload(await req.json())
 		} catch (e) {
-			const code =
-				typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : undefined
+			const err = e as Error
+			if (err.name === 'StudioValidationError') {
+				return Response.json({ error: { code: 'EVALIDATION', message: err.message } }, { status: 400 })
+			}
 			return Response.json(
-				{ error: e instanceof Error ? e.message : String(e), ...(code ? { code } : {}) },
+				{ error: { code: 'EVALIDATION', message: 'invalid request payload' } },
 				{ status: 400 }
 			)
-		} finally {
-			request.setResolve(null)
 		}
+
+		const target = resolveStudioTarget(payload.url)
+		if (!target.ok) {
+			return Response.json(
+				{ error: { code: target.status === 400 ? 'EVALIDATION' : 'EACCESS', message: target.message } },
+				{ status: target.status }
+			)
+		}
+
+		const { options, effective, notes } = buildRequestOptions(payload)
+
+		// Apply timeout via an AbortController (RequestOptions has no timeout field).
+		let controller: AbortController | null = null
+		if (payload.timeoutMs) {
+			controller = new AbortController()
+			setTimeout(() => controller?.abort(), payload.timeoutMs)
+			if (controller) options.signal = controller.signal
+		}
+
+		// Per-request resolve pins (curl --resolve). Isolate-global, so clear in finally.
+		const resolveEntries = payload.resolve ?? []
+		if (resolveEntries.length) {
+			request.setResolve(resolveEntries.map((e) => `${e.host}:${e.address}`))
+		}
+
+		const t0 = Date.now()
+		let headersAt: number | null = null
+		let firstByteAt: number | null = null
+		let endAt: number | null = null
+		let endEv: unknown = null
+		let errorEv: unknown = null
+
+		const onHeadersSent = () => {
+			headersAt = Date.now() - t0
+		}
+		const onFirstByte = () => {
+			firstByteAt = Date.now() - t0
+		}
+		const onEnd = (ev: unknown) => {
+			endAt = Date.now() - t0
+			endEv = ev
+		}
+		const onError = (ev: unknown) => {
+			errorEv = ev
+		}
+
+		observability.on('request:headersSent', onHeadersSent)
+		observability.on('request:firstByte', onFirstByte)
+		observability.on('request:end', onEnd)
+		observability.on('request:error', onError)
+
+		let res: Response | null = null
+		let err: unknown = null
+
+		try {
+			res = await request(target.url.toString(), options)
+		} catch (e) {
+			err = e
+		} finally {
+			observability.off('request:headersSent', onHeadersSent)
+			observability.off('request:firstByte', onFirstByte)
+			observability.off('request:end', onEnd)
+			observability.off('request:error', onError)
+			request.setResolve(null)
+			if (controller) controller?.abort()
+		}
+
+		const totalMs = endAt ?? (errorEv as { durationMs?: number } | null)?.durationMs ?? Date.now() - t0
+		const ttfbMs = firstByteAt ?? totalMs
+		const headersMs = headersAt ?? ttfbMs
+		const queueMs = headersMs
+		const downloadMs = Math.max(0, totalMs - ttfbMs)
+
+		const timing = {
+			queueMs,
+			headersMs,
+			ttfbMs,
+			downloadMs,
+			totalMs
+		}
+
+		// Connection summary from the observability end event (best effort).
+		const connSummary = (endEv as { tls?: ConnSummary | null } | null)?.tls ?? null
+		const connection = connectionFromSummary(connSummary ?? {})
+
+		// Read and cap the response body.
+		let response: StudioExecuteResult['response'] = null
+		let error: StudioExecuteResult['error'] = null
+
+		if (err) {
+			const code =
+				typeof err === 'object' && err !== null && 'code' in err
+					? String((err as { code: unknown }).code)
+					: 'ERR_UNKNOWN'
+			error = { code, message: err instanceof Error ? err.message : String(err) }
+		} else if (res) {
+			response = await this.readResponse(res)
+		}
+
+		const result: StudioExecuteResult = {
+			request: effective,
+			response,
+			timing,
+			connection,
+			notes,
+			error
+		}
+		return Response.json(result)
+	}
+
+	// --------------------------------------------------------------- proxies
+
+	private async handleProxies(req: Request): Promise<Response> {
+		switch (req.method) {
+			case 'GET': {
+				return Response.json(this.proxyViews())
+			}
+			case 'POST': {
+				const body = await safeJson(req)
+				const b = body as Record<string, unknown> | null
+				if (!b || typeof b !== 'object' || !b.url) {
+					return Response.json(
+						{ error: { code: 'EVALIDATION', message: 'proxy url is required' } },
+						{ status: 400 }
+					)
+				}
+				const added = await this.addProxy({
+					url: String(b.url),
+					authorization: (b.authorization as string | null) ?? null,
+					headers: (b.headers as Record<string, string> | null) ?? null,
+					keepAlive: b.keepAlive === undefined ? true : Boolean(b.keepAlive)
+				})
+				return Response.json({ added, proxies: this.proxyViews() })
+			}
+			case 'PUT': {
+				const body = await safeJson(req)
+				const b = body as Record<string, unknown> | null
+				const list = b && b.proxies && Array.isArray(b.proxies) ? b.proxies : []
+				const normalized: StoredProxy[] = []
+				for (const entry of list) {
+					if (!entry || typeof entry !== 'object') continue
+					const e = entry as Record<string, unknown>
+					if (!e.url) continue
+					normalized.push({
+						url: String(e.url),
+						authorization: (e.authorization as string | null) ?? null,
+						headers: (e.headers as Record<string, string> | null) ?? null,
+						keepAlive: e.keepAlive === undefined ? true : Boolean(e.keepAlive),
+						success: 0,
+						fail: 0,
+						lastOutcome: null,
+						addedAt: new Date().toISOString()
+					})
+				}
+				await this.saveProxies(normalized)
+				return Response.json({ proxies: this.proxyViews() })
+			}
+			case 'DELETE': {
+				const body = await safeJson(req)
+				const b = body as Record<string, unknown> | null
+				const url = b && b.url ? String(b.url) : null
+				if (!url) {
+					return Response.json(
+						{ error: { code: 'EVALIDATION', message: 'url is required' } },
+						{ status: 400 }
+					)
+				}
+				const removed = this.proxies.some((p) => p.url === url)
+				this.proxies = this.proxies.filter((p) => p.url !== url)
+				await this.saveProxies(this.proxies)
+				return Response.json({ removed, proxies: this.proxyViews() })
+			}
+			default: {
+				return new Response('method not allowed', { status: 405 })
+			}
+		}
+	}
+
+	private proxyViews(): ProxyView[] {
+		return this.proxies.map((p) => {
+			const n = p.success + p.fail
+			const score = n <= 0 ? 0.5 : wilsonLower(p.success, p.fail)
+			return {
+				url: p.url,
+				success: p.success,
+				fail: p.fail,
+				score: Number(score.toFixed(4)),
+				lastOutcome: p.lastOutcome,
+				live: p.lastOutcome !== 'fail'
+			}
+		})
+	}
+
+	private async addProxy(input: {
+		url: string
+		authorization: string | null
+		headers: Record<string, string> | null
+		keepAlive: boolean
+	}): Promise<StoredProxy> {
+		const existing = this.proxies.find((p) => p.url === input.url)
+		const now = new Date().toISOString()
+		const entry: StoredProxy = {
+			url: input.url,
+			authorization: input.authorization,
+			headers: input.headers,
+			keepAlive: input.keepAlive,
+			success: existing?.success ?? 0,
+			fail: existing?.fail ?? 0,
+			lastOutcome: existing?.lastOutcome ?? null,
+			addedAt: existing?.addedAt ?? now
+		}
+		if (!existing) this.proxies.push(entry)
+		else Object.assign(existing, entry)
+		await this.saveProxies(this.proxies)
+		return entry
+	}
+
+	private async saveProxies(proxies: StoredProxy[]): Promise<void> {
+		this.proxies = proxies
+		await this.ctx.storage.put('proxies', proxies)
+	}
+
+	// ------------------------------------------------------------------ body
+
+	private async readResponse(res: Response): Promise<StudioExecuteResult['response']> {
+		const contentType = res.headers.get('content-type') ?? null
+		const maxBytes = MAX_RESPONSE_BODY_MB * 1024 * 1024
+
+		const chunks: Buffer[] = []
+		let total = 0
+		let truncated = false
+
+		if (res.body) {
+			const reader = res.body.getReader()
+			while (true) {
+				const { done, value } = await reader.read()
+				if (done) break
+				if (!truncated) {
+					chunks.push(Buffer.from(value!))
+					total += value!.byteLength
+					if (total > maxBytes) truncated = true
+				}
+			}
+			reader.releaseLock()
+		}
+
+		const raw = Buffer.concat(chunks)
+		const { body, encoding } = decodeBody(raw, contentType, truncated)
+
+		return {
+			status: res.status,
+			statusText: res.statusText,
+			headers: [...res.headers.entries()],
+			body,
+			encoding,
+			bytes: raw.byteLength,
+			truncated
+		}
+	}
+}
+
+function decodeBody(
+	raw: Buffer,
+	contentType: string | null,
+	truncated: boolean
+): { body: string; encoding: 'text' | 'json' | 'base64' } {
+	const ct = contentType ?? ''
+	const isJson = ct.includes('application/json') || ct.includes('+json')
+	const isText =
+		ct.startsWith('text/') ||
+		isJson ||
+		ct.includes('+xml') ||
+		ct.includes('application/xml') ||
+		ct.includes('application/javascript')
+
+	// Binary indicator: NUL bytes in the first kilobyte.
+	let hasNul = false
+	const sample = raw.slice(0, Math.min(raw.byteLength, 1024))
+	for (let i = 0; i < sample.length; i++) {
+		if (sample[i] === 0) {
+			hasNul = true
+			break
+		}
+	}
+
+	if (isJson) {
+		return { body: raw.toString('utf8'), encoding: 'json' }
+	}
+	if (!isText && hasNul) {
+		return { body: raw.toString('base64'), encoding: 'base64' }
+	}
+	return { body: raw.toString('utf8'), encoding: 'text' }
+}
+
+async function safeJson(req: Request): Promise<unknown> {
+	try {
+		return await req.json()
+	} catch {
+		return null
 	}
 }
