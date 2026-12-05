@@ -156,9 +156,9 @@ async function init() {
 	}
 
 	// Load persisted data in parallel.
-	loadHistory()
-	loadProxies()
-	loadIpPool()
+	void loadHistory()
+	void loadProxies()
+	void loadIpPool()
 
 	try {
 		const meta = await fetchJson('/api/meta')
@@ -183,7 +183,7 @@ function bindEvents() {
 	els.url.addEventListener('keydown', (e) => {
 		if (e.key === 'Enter') {
 			e.preventDefault()
-			sendRequest()
+			void sendRequest()
 		}
 	})
 
@@ -298,7 +298,7 @@ function bindEvents() {
 	document.addEventListener('keydown', (e) => {
 		if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
 			e.preventDefault()
-			sendRequest()
+			void sendRequest()
 		}
 	})
 }
@@ -427,7 +427,7 @@ function renderResolve() {
 		<button class="btn-del" type="button" title="Clear resolve pin" aria-label="Clear resolve pin">×</button>
 	`
 	container.appendChild(row)
-	els.resolveCurrent.textContent = `Pin: ${r.ip}${r.port ? ":" + r.port : ""} (${r.source || "manual"})`
+	els.resolveCurrent.textContent = `Pin: ${r.ip}${r.port ? ':' + r.port : ''} (${r.source || 'manual'})`
 }
 
 function renderProxyPool() {
@@ -1029,7 +1029,7 @@ function onHistoryClick(e) {
 		e.stopPropagation()
 		const entryEl = delBtn.closest('.history-entry')
 		const id = Number(entryEl?.dataset.id)
-		if (Number.isFinite(id)) deleteOneEntry(id)
+		if (Number.isFinite(id)) void deleteOneEntry(id)
 		return
 	}
 	const entryEl = e.target.closest('.history-entry')
@@ -1193,7 +1193,7 @@ function copyResponseHeaders() {
 			return (inputs[0]?.value ?? '') + ': ' + (inputs[1]?.value ?? '')
 		})
 		.join('\n')
-	copyText(rows)
+	void copyText(rows)
 }
 
 function downloadBody() {
@@ -1226,7 +1226,7 @@ function copyAsCurl() {
 		/* ignore */
 	}
 	if (p.body) cmd += ` -d '${p.body.replaceAll("'", "'\\''")}'`
-	copyText(cmd)
+	void copyText(cmd)
 }
 
 function formatJson() {
@@ -1270,4 +1270,4 @@ function esc(s) {
 
 // ---------------------------------------------------------------------------
 
-init()
+void init()

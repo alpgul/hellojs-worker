@@ -85,7 +85,12 @@
 							<option value="text">Text</option>
 							<option value="form">x-www-form-urlencoded</option>
 						</select>
-						<textarea id="body" placeholder="Request body…" spellcheck="false"></textarea>
+						<textarea
+							id="body"
+							aria-label="Request body"
+							placeholder="Request body…"
+							spellcheck="false"
+						></textarea>
 						<div class="btn-row">
 							<button class="btn-add" id="format-json" type="button">Format JSON</button>
 							<button class="btn-add" id="validate-json" type="button">Validate JSON</button>
@@ -146,7 +151,7 @@
 
 					<!-- Resolve / IP Pool -->
 					<div class="tabpanel" id="tab-resolve">
-						<label class="field-label">Resolve (per-request)</label>
+						<label class="field-label" for="resolve-ip">Resolve (per-request)</label>
 						<div class="field-row">
 							<input
 								type="text"
@@ -158,6 +163,7 @@
 							<input
 								type="text"
 								id="resolve-port"
+								aria-label="Port"
 								placeholder="port (optional)"
 								autocomplete="off"
 								spellcheck="false"
@@ -165,6 +171,7 @@
 							<input
 								type="text"
 								id="resolve-source"
+								aria-label="Pin source"
 								readonly
 								tabindex="-1"
 								title="Pin source"
@@ -188,6 +195,7 @@
 							<input
 								type="search"
 								id="ip-search"
+								aria-label="Search IP or port"
 								placeholder="Search IP or port…"
 								spellcheck="false"
 								autocomplete="off"
@@ -312,7 +320,13 @@
 				</div>
 				<div class="panel-body">
 					<div class="history-search-wrap">
-						<input type="search" id="history-search" placeholder="Filter history…" spellcheck="false" />
+						<input
+							type="search"
+							id="history-search"
+							aria-label="Filter history"
+							placeholder="Filter history…"
+							spellcheck="false"
+						/>
 					</div>
 					<div class="history-list" id="history-list"></div>
 					<div class="history-actions">
