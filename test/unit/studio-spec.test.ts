@@ -130,14 +130,22 @@ describe('buildRequestOptions', () => {
 		expect(notes.some((n) => n.includes('no URL given'))).toBe(true)
 	})
 
-	it('resolve entries are passed through', () => {
+	it('passes a single resolve through to options.resolve', () => {
 		const p = validatePayload({
 			...base,
-			resolve: [{ host: 'example.com', address: '93.184.216.34', source: 'manual' }]
+			resolve: { ip: '93.184.216.34', source: 'manual' }
 		})
-		const { effective } = buildRequestOptions(p)
-		expect(effective.resolve).toHaveLength(1)
-		expect(effective.resolve[0]).toEqual({ host: 'example.com', address: '93.184.216.34', source: 'manual' })
+		const { options, effective } = buildRequestOptions(p)
+		expect(options.resolve).toEqual({ ip: '93.184.216.34' })
+		expect(effective.resolve).toEqual({ ip: '93.184.216.34', source: 'manual' })
+	})
+
+	it('ignores an empty resolve and a resolve with a bad port', () => {
+		const empty = buildRequestOptions(validatePayload({ ...base, resolve: { ip: '  ' } }))
+		expect(empty.options.resolve).toBeUndefined()
+		const bad = buildRequestOptions(validatePayload({ ...base, resolve: { ip: '1.2.3.4', port: 70000 } }))
+		expect(bad.options.resolve).toBeUndefined()
+		expect(bad.notes.some((n) => n.includes('port'))).toBe(true)
 	})
 })
 

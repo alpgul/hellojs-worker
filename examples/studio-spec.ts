@@ -24,10 +24,12 @@ export interface ProxyConfig {
 	keepAlive?: boolean
 }
 
-/** One host → address pin, with an optional provenance label. */
+/** One per-request resolve pin: dial `ip` (literal or domain) at `port` instead of the URL host's DNS. */
 export interface StudioResolveEntry {
-	host: string
-	address: string
+	/** IPv4/IPv6 literal, or a hostname dialled as-is. */
+	ip: string
+	/** Dial port; when omitted the request URL's port is used. */
+	port?: number
 	source?: string // e.g. 'manual', 'ip-list:NL:443'
 }
 
@@ -44,7 +46,7 @@ export interface StudioRequestPayload {
 	timeoutMs?: number | null
 	retry?: RetryPolicy | null
 	proxy?: ProxyConfig | null
-	resolve?: StudioResolveEntry[] | null
+	resolve?: StudioResolveEntry | null
 }
 
 export interface StudioResponsePayload {
@@ -97,7 +99,7 @@ export interface StudioEffectiveRequest {
 	body: string | null
 	bodyType: string
 	proxy: { mode: string; url: string | null } | null
-	resolve: StudioResolveEntry[]
+	resolve: StudioResolveEntry | null
 	profile: string | null
 	keepalive: boolean
 }
@@ -240,7 +242,7 @@ export function validatePayload(raw: unknown): StudioRequestPayload {
 	}
 
 	const proxy = normalizeProxyConfig(p.proxy)
-	const resolve = normalizeResolveEntries(p.resolve)
+	const resolve = normalizeResolve(p.resolve)
 
 	return {
 		url: url.toString(),
@@ -277,18 +279,14 @@ function normalizeProxyConfig(raw: unknown): ProxyConfig | null {
 	return config
 }
 
-function normalizeResolveEntries(raw: unknown): StudioResolveEntry[] {
-	if (!Array.isArray(raw)) return []
-	const out: StudioResolveEntry[] = []
-	for (const entry of raw) {
-		if (!entry || typeof entry !== 'object') continue
-		const e = entry as Record<string, unknown>
-		const host = String(e.host ?? '').trim()
-		const address = String(e.address ?? '').trim()
-		if (!host || !address) continue
-		out.push({ host, address, source: isBlank(e.source) ? undefined : String(e.source) })
-	}
-	return out
+function normalizeResolve(raw: unknown): StudioResolveEntry | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+	const e = raw as Record<string, unknown>
+	const ip = String(e.ip ?? '').trim()
+	if (!ip) return null
+	const port = e.port !== undefined ? Number(e.port) : undefined
+	const source = isBlank(e.source) ? undefined : String(e.source)
+	return { ip, port, source }
 }
 
 /** Build hellojs RequestOptions + effective request description + notes. */
@@ -331,7 +329,13 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 	const proxyConfig = p.proxy ?? null
 	const proxyMode = proxyConfig?.mode ?? 'direct'
 	const proxy = resolveProxy(proxyConfig, notes)
-	const resolveEntries = p.resolve ?? []
+	let resolve = normalizeResolve(p.resolve)
+	if (resolve != null && resolve.port !== undefined) {
+		if (!Number.isInteger(resolve.port) || resolve.port < 1 || resolve.port > 65535) {
+			notes.push(`resolve port must be an integer in 1..65535, got ${String(resolve.port)}`)
+			resolve = null
+		}
+	}
 
 	const options: RequestOptions = {
 		method: p.method,
@@ -342,7 +346,8 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 		keepalive: p.keepalive ?? true,
 		proxy,
 		profile: p.profile ?? DEFAULT_PROFILE,
-		retry: p.retry ?? undefined
+		retry: p.retry ?? undefined,
+		resolve: resolve ? { ip: resolve.ip, ...(resolve.port !== undefined ? { port: resolve.port } : {}) } : undefined
 	}
 
 	const effective: StudioEffectiveRequest = {
@@ -352,7 +357,7 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 		body: p.body ?? null,
 		bodyType: p.bodyType,
 		proxy: proxy ? { mode: proxyMode, url: proxy.url ?? null } : { mode: 'direct', url: null },
-		resolve: resolveEntries,
+		resolve: resolve,
 		profile: p.profile ?? DEFAULT_PROFILE,
 		keepalive: p.keepalive ?? true
 	}

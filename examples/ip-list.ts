@@ -7,6 +7,8 @@
 //
 // No Worker, no sockets, no network — pure string handling, unit-testable.
 
+import type { StudioResolveEntry } from './studio-spec.ts'
+
 export interface IpEntry {
 	ip: string
 	country: string
@@ -107,16 +109,10 @@ export function searchEntries(entries: IpEntry[], query: string): IpEntry[] {
 }
 
 /** Build a studio resolve entry from a selected IP entry. */
-export function resolveFromEntry(entry: IpEntry, host: string, useListPort: boolean): StudioResolveEntryLike {
+export function resolveFromEntry(entry: IpEntry, useListPort: boolean): StudioResolveEntry {
 	return {
-		host,
-		address: entry.ip,
+		ip: entry.ip,
+		port: useListPort ? (entry.ports[0] ?? 443) : undefined,
 		source: `ip-list:${entry.country}:${entry.ports[0] ?? 443}`
 	}
-}
-
-export interface StudioResolveEntryLike {
-	host: string
-	address: string
-	source?: string
 }

@@ -17,7 +17,7 @@ const state = {
 	timeoutMs: '',
 	retryLimit: '0',
 	proxy: { mode: 'direct', url: '', authorization: '', headers: '', keepAlive: true },
-	resolve: [],
+	resolve: null,
 
 	// response
 	result: null,
@@ -81,9 +81,13 @@ const els = {
 	paramsRows: document.getElementById('params-rows'),
 	addParam: document.getElementById('add-param'),
 
-	resolveRows: document.getElementById('resolve-rows'),
-	addResolve: document.getElementById('add-resolve'),
+	resolveIp: document.getElementById('resolve-ip'),
+	resolvePort: document.getElementById('resolve-port'),
+	resolveSource: document.getElementById('resolve-source'),
+	setResolve: document.getElementById('set-resolve'),
+	clearResolve: document.getElementById('clear-resolve'),
 	useUrlHost: document.getElementById('use-url-host'),
+	resolveCurrent: document.getElementById('resolve-current'),
 
 	ipCountry: document.getElementById('ip-country'),
 	ipSearch: document.getElementById('ip-search'),
@@ -235,10 +239,16 @@ function bindEvents() {
 		state.params.push({ name: '', value: '' })
 		renderParams()
 	})
-	els.addResolve.addEventListener('click', () => {
-		state.resolve.push({ host: '', address: '', source: 'manual' })
+	els.setResolve.addEventListener('click', () => {
+		state.resolve = { ip: '', port: '', source: 'manual' }
 		renderResolve()
 	})
+	els.clearResolve.addEventListener('click', () => {
+		state.resolve = null
+		renderResolve()
+	})
+	els.resolveIp.addEventListener('input', onKvInput('resolve'))
+	els.resolvePort.addEventListener('input', onKvInput('resolve'))
 	els.useUrlHost.addEventListener('click', useUrlHostForResolve)
 	els.addProxy.addEventListener('click', addProxyRow)
 	els.refreshProxies.addEventListener('click', () => loadProxies())
@@ -246,11 +256,9 @@ function bindEvents() {
 	// Row containers: bind once with delegation. Rendering only rebuilds children.
 	els.headersRows.addEventListener('input', onKvInput('headers'))
 	els.paramsRows.addEventListener('input', onKvInput('params'))
-	els.resolveRows.addEventListener('input', onKvInput('resolve'))
 	els.headersRows.addEventListener('change', onHeaderToggle)
 	els.headersRows.addEventListener('click', onKvDelete('headers', renderHeaders))
 	els.paramsRows.addEventListener('click', onKvDelete('params', renderParams))
-	els.resolveRows.addEventListener('click', onKvDelete('resolve', renderResolve))
 	els.proxyPoolRows.addEventListener('click', onProxyDelete)
 
 	els.ipCountry.addEventListener('change', (e) => {
@@ -405,17 +413,21 @@ function renderParams() {
 function renderResolve() {
 	const container = els.resolveRows
 	container.innerHTML = ''
-	state.resolve.forEach((r, i) => {
-		const row = document.createElement('div')
-		row.className = 'kv-row'
-		row.innerHTML = `
-			<input placeholder="host" value="${esc(r.host)}" data-idx="${i}" data-field="host" autocomplete="off" spellcheck="false">
-			<input placeholder="address" value="${esc(r.address)}" data-idx="${i}" data-field="address" autocomplete="off" spellcheck="false">
-			<input value="${esc(r.source || 'manual')}" readonly tabindex="-1" title="Pin source">
-			<button class="btn-del" type="button" data-idx="${i}" title="Remove resolve pin" aria-label="Remove resolve pin">×</button>
-		`
-		container.appendChild(row)
-	})
+	if (!state.resolve) {
+		els.resolveCurrent.textContent = ''
+		return
+	}
+	const r = state.resolve
+	const row = document.createElement('div')
+	row.className = 'kv-row'
+	row.innerHTML = `
+		<input placeholder="ip or domain" value="${esc(r.ip)}" data-field="ip" autocomplete="off" spellcheck="false">
+		<input placeholder="port" value="${esc(r.port)}" data-field="port" autocomplete="off" spellcheck="false">
+		<input value="${esc(r.source || 'manual')}" readonly tabindex="-1" title="Pin source">
+		<button class="btn-del" type="button" title="Clear resolve pin" aria-label="Clear resolve pin">×</button>
+	`
+	container.appendChild(row)
+	els.resolveCurrent.textContent = `Pin: ${r.ip}${r.port ? ":" + r.port : ""} (${r.source || "manual"})`
 }
 
 function renderProxyPool() {
@@ -446,8 +458,13 @@ function onKvInput(kind) {
 	return (e) => {
 		const input = e.target.closest('input[data-field]')
 		if (!input) return
-		const idx = Number(input.dataset.idx)
 		const field = input.dataset.field
+		if (kind === 'resolve') {
+			if (!state.resolve) return
+			state.resolve[field] = input.value
+			return
+		}
+		const idx = Number(input.dataset.idx)
 		const arr = kind === 'headers' ? state.headers : kind === 'params' ? state.params : state.resolve
 		if (arr[idx] && field) arr[idx][field] = input.value
 	}
@@ -469,7 +486,7 @@ function onKvDelete(kind, rerender) {
 		const idx = Number(btn.dataset.idx)
 		if (kind === 'headers') state.headers.splice(idx, 1)
 		else if (kind === 'params') state.params.splice(idx, 1)
-		else if (kind === 'resolve') state.resolve.splice(idx, 1)
+		else if (kind === 'resolve') state.resolve = null
 		rerender()
 	}
 }
@@ -539,23 +556,11 @@ async function addProxyRow() {
 
 // --------------------------------------------------------------------------- resolve helpers
 
-function addResolvePin(host, address, source) {
-	if (!host) return
-	const existing = state.resolve.find((r) => r.host === host)
-	if (existing) {
-		if (address) {
-			existing.address = address
-			existing.source = source || existing.source
-			renderResolve()
-			toast(`Updated resolve for ${host}`, 'success')
-		} else {
-			toast(`${host} is already pinned`, 'warn')
-		}
-		return
-	}
-	state.resolve.push({ host, address: address || '', source: source || 'manual' })
+function addResolvePin(ip, port, source) {
+	if (!ip) return
+	state.resolve = { ip, port: port || '', source: source || 'manual' }
 	renderResolve()
-	toast(address ? `Pinned ${host} → ${address}` : `Added resolve for ${host}`, 'success')
+	toast(port ? `Pinned ${ip} → ${port}` : `Added resolve for ${ip}`, 'success')
 }
 
 function useUrlHostForResolve() {
@@ -638,7 +643,7 @@ function onIpUse(e) {
 	const u = requireUrl()
 	if (!u) return
 	const port = (btn.dataset.ports || '').split(',')[0]
-	addResolvePin(u.hostname, btn.dataset.ip, `ip-list:${btn.dataset.country}:${port}`)
+	addResolvePin(btn.dataset.ip, port, `ip-list:${btn.dataset.country}:${port}`)
 }
 
 function pickRandomIp() {
@@ -651,7 +656,7 @@ function pickRandomIp() {
 	}
 	const pick = list[Math.floor(Math.random() * list.length)]
 	const port = pick.ports[0]
-	addResolvePin(u.hostname, pick.ip, `ip-list:${pick.country}:${port ?? ''}`)
+	addResolvePin(pick.ip, port ?? '', `ip-list:${pick.country}:${port ?? ''}`)
 }
 
 function flag(code) {
@@ -777,7 +782,13 @@ function buildPayload() {
 		timeoutMs: state.timeoutMs ? Number(state.timeoutMs) || undefined : undefined,
 		retry: state.retryLimit ? { limit: Number(state.retryLimit) || 0 } : undefined,
 		proxy: proxy.mode === 'direct' ? null : proxy,
-		resolve: state.resolve.filter((r) => r.host && r.address)
+		resolve: state.resolve?.ip
+			? {
+					ip: state.resolve.ip,
+					port: state.resolve.port ? Number(state.resolve.port) : undefined,
+					source: state.resolve.source
+				}
+			: null
 	}
 }
 
@@ -921,8 +932,12 @@ function displayResult(result) {
 		['Proxy', req.proxy ? req.proxy.mode + ' ' + (req.proxy.url ?? '–') : 'direct'],
 		[
 			'Resolve pins',
-			req.resolve && req.resolve.length
-				? req.resolve.map((r) => r.host + '→' + r.address + ' (' + (r.source ?? 'manual') + ')').join('; ')
+			req.resolve
+				? req.resolve.ip +
+					(req.resolve.port ? ':' + req.resolve.port : '') +
+					' (' +
+					(req.resolve.source ?? 'manual') +
+					')'
 				: 'none'
 		],
 		['Notes', result.notes && result.notes.length ? result.notes.join('; ') : '–']
@@ -1046,7 +1061,7 @@ function loadHistoryEntry(entry) {
 		headers: typeof proxy.headers === 'string' ? proxy.headers : proxy.headers ? JSON.stringify(proxy.headers) : '',
 		keepAlive: proxy.keepAlive !== false
 	}
-	state.resolve = (entry.resolve || []).map((r) => ({ ...r }))
+	state.resolve = entry.resolve ? { ...entry.resolve } : null
 
 	els.method.value = state.method
 	els.url.value = state.url
@@ -1204,8 +1219,8 @@ function copyAsCurl() {
 	try {
 		const u = new URL(p.url)
 		const defaultPort = u.protocol === 'https:' ? 443 : 80
-		for (const r of p.resolve || []) {
-			cmd += ` --resolve '${r.host}:${u.port || defaultPort}:${r.address}'`
+		if (p.resolve?.ip) {
+			cmd += ` --resolve '${u.hostname}:${u.port || defaultPort}:${p.resolve.ip}'`
 		}
 	} catch {
 		/* ignore */
