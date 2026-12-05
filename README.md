@@ -198,8 +198,9 @@ Compression is always automatic; transport, TLS resumption and redirect limits
 are internal state — see [Timeouts and redirects](#timeouts-and-redirects) and
 [HTTP/3 and automatic transport](#http3-and-automatic-transport).
 
-`resolve` is deliberately **not** a per-call option: like curl's `--resolve` it is
-installed once and applies to every request — see
+`resolve` is a per-request `{ ip, port? }` option: dial `ip` (IPv4/IPv6 literal or a domain) at
+`port` instead of the URL host's DNS. The URL host keeps its meaning for SNI, certificate
+validation, `:authority`/`Host`, cookies and the pool origin; only the dial target moves — see
 [Origin IP pinning](#origin-ip-pinning---resolve).
 
 > Responses always stream, like `fetch()`: `request()` resolves once the headers arrive and
@@ -436,8 +437,8 @@ allowed; private/loopback targets are rejected) and `IP_LIST_URL`.
 ### What's in the UI
 
 **Request** — URL, method (GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS), headers, query params,
-body (none/JSON/text/form), proxy (direct/auto/manual), resolve pins (curl `--resolve` style),
-profile, keepalive, redirect, verify TLS, timeout, retry limit.
+body (none/JSON/text/form), proxy (direct/auto/manual), resolve (single ip + optional port per
+request), profile, keepalive, redirect, verify TLS, timeout, retry limit.
 
 **Response** — status, headers, body (text/JSON/base64), timing (queue/headers/TTFB/download/
 total), connection (protocol/ALPN/cipher/key exchange/JA4/server IP/cert), echoed request and a
@@ -449,17 +450,14 @@ response; single-select delete, multi-select bulk delete, clear all.
 
 **IP pool** — loads `https://zip.cm.edu.kg/all.txt` (native `fetch`, parsed/deduped into
 `IP:PORT#COUNTRY` entries, private IPs filtered) when the Resolve/IP Pool tab first opens;
-filter by country, search IP/port, show more/random. Clicking "Use as resolve" sets a
-`setResolve` pin for the URL host and applies the list port to the URL. These are Cloudflare
-edge IPs: use as resolve for Cloudflare-hosted targets; other targets may fail TLS certificate
-validation.
+filter by country, search IP/port, show more/random. Clicking "Use as resolve" sets the
+request's resolve ip and optional port. These are Cloudflare edge IPs: use as resolve for
+Cloudflare-hosted targets; other targets may fail TLS certificate validation.
 
 ### Policy
 
 - Any public host is allowed for the studio. Private/loopback targets are rejected (`403`).
 - Request body capped at 1 MB, response body at 2 MB, timeout at 120 s, max 50 headers.
-- `setResolve` is isolate-global; the StudioDO serializes studio requests and clears the pin
-  in a `finally`, so no pin leaks across concurrent calls.
 - History lives in the browser (IndexedDB), not on the server.
 - The proxy pool is persisted in the DO's storage (survives eviction); resolve pins are not.
 
@@ -624,55 +622,42 @@ With an empty pool the direct path is untouched and the runtime's own refusal su
 
 ## Origin IP pinning (`--resolve`)
 
-Pin a hostname to a fixed address without touching the URL. This is curl's
-`--resolve host:port:address` (and `--connect-to`) with the port taken from the URL:
+Pin a hostname to a fixed dial address on a per-request basis, without touching the URL.
+This is curl's `--resolve` (and `--connect-to`) with the port taken from the URL, passed as
+`resolve: { ip, port? }` on each request:
 
 ```js
-request.setResolve([
-	'api.example.com:203.0.113.10', // IPv4
-	'v6.example.com:2001:db8::1', // IPv6, no brackets needed
-	'other.example.com:[2001:db8::2]' // brackets are accepted too
-])
+await request('https://api.example.com/v1/things', {
+	resolve: { ip: '203.0.113.10' } // IPv4, port from the URL (443)
+})
 
-await request('https://api.example.com/v1/things') // dials 203.0.113.10
-request.getResolve() // [{ host: 'api.example.com', address: '203.0.113.10' }, …]
-request.setResolve(null) // clear every pin
+await request('https://edge.example.com/', {
+	resolve: { ip: 'edge.cdn.example', port: 8443 } // domain dialled as-is, explicit port
+})
 ```
 
-The hostname keeps its meaning for everything that identifies the request — SNI,
+The URL host keeps its meaning for everything that identifies the request — SNI,
 certificate hostname validation, `:authority`/`Host`, cookie scope and the
 connection-pool bucket — and only the dial target changes. So a vhost that needs
 SNI still works, a certificate that carries `DNS:api.example.com` and no IP SAN
 still validates, and the request is pooled under `api.example.com`, not the IP.
-A pinned host is **never** looked up in DNS.
+The URL host is **never** looked up in DNS when a `resolve` pin is set.
 
-Entries are `host:address`. The first colon separates the two, so IPv6 needs no
-brackets; hostnames are lowercased, trailing dots dropped and IDNs converted to
-punycode. Anything that is not a bare IPv4/IPv6 literal — including curl's
-`host:port:address` spelling, since the port comes from the URL — is rejected.
-Validation is all-or-nothing: one bad entry (or the same host twice) throws
-`EBADOPTS` and leaves the previous map in place.
+`ip` accepts an IPv4/IPv6 literal (brackets accepted around IPv6, stripped before
+dialling) or a hostname, which is dialled as-is through normal DNS at connect time.
+`port` is optional; when omitted the request URL's port is used. A malformed `ip`
+or `port` throws `EBADOPTS` before any socket opens.
 
-```js
-request.setResolve(['example.com:not-an-ip']) // EBADOPTS, nothing changed
-```
+The pin applies only to the request URL's host. Same-host redirect hops keep the
+pin; a cross-host redirect drops it and the new host is dialled normally.
 
-The map is checked again on every redirect hop, so a pinned A that redirects to
-pinned B dials B's address. It is global — process-wide on Node, per-isolate on
-Workers — mirroring [`setProxyPool()`](#proxies), and an empty map changes nothing.
+`resolve` cannot be combined with a caller-supplied `proxy` (`EBADOPTS`): a proxy
+resolves the target itself, so honouring both would mean two different answers to
+"where is this host?". A resolved request skips Alt-Svc and automatic proxy routing
+— the pin is the route.
 
-Two interactions are intentional:
-
-- **A pin and a caller-supplied `proxy` cannot be combined** (`EBADOPTS`). A proxy
-  resolves the target itself, so honouring both would mean two different answers
-  to "where is this host?". Clear the pin (or omit the proxy) for that request.
-- **A pinned host skips Alt-Svc and automatic Cloudflare proxy routing**, and never
-  stores an alternative for later requests: the pin is the route, and following an
-  advertised address would dial somewhere the caller did not pin. An auto-selected
-  proxy from an earlier hop is dropped when the next hop is pinned.
-
-Remove a pin when the address changes; there is no TTL, because a pin is an
-instruction, not a cache entry.
+There is no global state: `resolve` rides on each request's options, nothing is
+installed process-wide or per-isolate, and nothing needs to be cleared.
 
 ---
 
@@ -1555,9 +1540,7 @@ request.defaults(defaultInit)    // bound instance
 request.jar()                    // new RFC 6265 cookie jar
 request.setPoolConfig(opts?)     // set process-wide keep-alive pool caps
 request.clearSessionTickets()    // forget cached TLS 1.3 session tickets
-request.setResolve([...])        // pin host → address (curl --resolve)
-request.getResolve()             // installed pins: [{ host, address }]
-request.setResolve(null)         // clear every pin
+request(url, { resolve: { ip } }) // per-request dial-target pin (see Origin IP pinning)
 request.HellojsError             // error class
 request.observability            // EventEmitter — see Observability hooks
 
@@ -1593,7 +1576,7 @@ lib/
 │                              fixed Chromium-shaped connect budgets
 ├── socks5.ts                  SOCKS5 client (RFC 1928 + RFC 1929 user/pass)
 ├── dns-cache.ts               TTL-bounded getaddrinfo cache + net lookup seam (Node only)
-├── address-resolve.ts         process-wide host → address pins (curl --resolve), no DNS
+├── resolve-options.ts         per-request resolve validation ({ ip, port? }), no state
 ├── tls-summary.ts             best-effort TLS state summary for observability hooks
 ├── cookies.ts                 RFC 6265 cookie jar (Domain/Path/Secure/SameSite/Expires)
 ├── headers.ts                 Chrome 147 default header set + ordering
