@@ -237,6 +237,10 @@ export interface RequestOptions {
 	signal?: AbortSignal | null
 	jar?: CookieJar | null
 	proxy?: ProxyOptions | null
+	/** Per-request host → dial-target pin: dial `ip` (literal or domain) at `port` instead of
+	 * the URL host's DNS. The URL host keeps its meaning for SNI, certificate validation,
+	 * `:authority`/`Host`, cookies and the pool origin; only the dial target moves. */
+	resolve?: ResolveOptions | null
 	/** TLS-only: turn on cert chain validation (default `true`). */
 	verifyTLS?: boolean
 	/** Hellojs-specific: reuse a pooled h2 socket (default `true`); `false` forces a fresh connection. Unrelated to fetch's same-named flag. */
@@ -264,12 +268,12 @@ export interface ProxyPoolEntry {
 	live: boolean
 }
 
-/** One installed host → address pin, as reported by `request.getResolve()`. */
-export interface ResolveEntry {
-	/** Canonical hostname: lowercase, no trailing dot, IDN in punycode form. */
-	host: string
-	/** IPv4 or IPv6 literal the hostname dials. */
-	address: string
+/** One per-request resolve pin: dial `ip` (literal or domain) at `port` instead of the URL host's DNS. */
+export interface ResolveOptions {
+	/** IPv4/IPv6 literal, or a hostname dialled as-is. */
+	ip: string
+	/** Dial port; when omitted the request URL's port is used. */
+	port?: number
 }
 
 export interface PoolConfig {
@@ -419,22 +423,6 @@ export interface RequestFn extends Invokable, Shortcuts {
 	/** The pool as the caller sees it, best score first. */
 	getProxyList(): ProxyPoolEntry[]
 
-	/**
-	 * Pin hostnames to fixed addresses — the equivalent of curl's `--resolve`, and of
-	 * `--connect-to` for the origin. The URL's host still drives SNI, certificate validation,
-	 * `:authority`/`Host`, cookies and the pool origin; only the dial target moves. `null`
-	 * clears every pin. A malformed entry throws `EBADOPTS` and leaves the previous set intact.
-	 *
-	 * Process-wide on Node; per-isolate on Workers. Applies to every request and every redirect
-	 * hop. A pinned host skips DNS, Alt-Svc and automatic proxy routing, and cannot be combined
-	 * with a caller-supplied `proxy` (the proxy owns DNS) — that combination rejects with
-	 * `EBADOPTS`.
-	 */
-	setResolve(entries: readonly string[] | null): void
-
-	/** The installed pins, in insertion order. */
-	getResolve(): ResolveEntry[]
-
 	/** Request lifecycle events — see [Observability](README.md#observability). */
 	observability: Observability
 
@@ -478,8 +466,6 @@ export function setProxyPool(proxies?: ProxyOptions[]): void
 export function addProxy(proxy: ProxyOptions): void
 export function removeProxy(url: string): boolean
 export function getProxyList(): ProxyPoolEntry[]
-export function setResolve(entries: readonly string[] | null): void
-export function getResolve(): ResolveEntry[]
 
 export interface TLSOptions {
 	verifyTLS?: boolean
