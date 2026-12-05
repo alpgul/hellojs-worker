@@ -1,7 +1,7 @@
-// Host → address pinning (curl's `--resolve`) at the socket level: the URL keeps its name for
-// SNI, certificate validation, :authority and pooling, while the TCP/QUIC dial goes to the
-// installed address. These cases need real loopback TLS servers and UDP, so they live in the
-// node project; parsing lives in test/unit/resolve.test.ts.
+// Host → address pinning at the socket level, now per-request via `options.resolve`.
+// The URL keeps its name for SNI, certificate validation, :authority and pooling;
+// only the TCP/QUIC dial target moves to the `ip` (+ optional `port`) in `resolve`.
+// These cases need real loopback TLS servers and UDP, so they live in the node project.
 
 import { execSync } from 'node:child_process'
 import * as fs from 'node:fs'
@@ -12,7 +12,7 @@ import * as tls from 'node:tls'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import request from '../../index.ts'
+import request, { setProxyPool } from '../../index.ts'
 import { setResolverForTests } from '../../lib/dns-cache.ts'
 import * as udp from '../../lib/h3/udp.ts'
 import { setTrustedRoots } from '../../lib/tls/cert-validate.ts'
@@ -89,16 +89,18 @@ describe('resolve pins the dial target', () => {
 	})
 
 	afterEach(() => {
-		request.setResolve(null)
 		setResolverForTests(null)
 		setTrustedRoots(tls.rootCertificates)
+		setProxyPool()
 	})
 
 	it('dials the pinned address and keeps the name for SNI and the response URL', async () => {
-		request.setResolve(['pinned.test:127.0.0.1'])
 		const origin = await startOrigin(['pinned.test'], h2Body('pinned'))
 		try {
-			const res = await request(`https://pinned.test:${origin.port}/`, { verifyTLS: false })
+			const res = await request(`https://pinned.test:${origin.port}/`, {
+				resolve: { ip: '127.0.0.1' },
+				verifyTLS: false
+			})
 			expect(await res.text()).toBe('pinned')
 			expect(res.url).toBe(`https://pinned.test:${origin.port}/`)
 			expect(origin.sni).toEqual(['pinned.test'])
@@ -108,16 +110,21 @@ describe('resolve pins the dial target', () => {
 	})
 
 	it('never resolves a pinned host through DNS', async () => {
-		request.setResolve(['pinned.test:127.0.0.1'])
 		const origin = await startOrigin(['pinned.test'], h2Body('pinned'))
 		setResolverForTests(async (hostname) => {
-			throw Object.assign(new Error(`unexpected DNS lookup for ${hostname}`), { code: 'ENOTFOUND' })
+			throw Object.assign(new Error(`unexpected DNS lookup for ${hostname}`), {
+				code: 'ENOTFOUND'
+			})
 		})
 		try {
-			const pinned = await request(`https://pinned.test:${origin.port}/`, { verifyTLS: false })
+			// The pinned request never looks up pinned.test.
+			const pinned = await request(`https://pinned.test:${origin.port}/`, {
+				resolve: { ip: '127.0.0.1' },
+				verifyTLS: false
+			})
 			expect(await pinned.text()).toBe('pinned')
 
-			// Control: the resolver really is armed, so the pinned request could not have used it.
+			// Control: the resolver really is armed, so an unpinned host cannot be dialled.
 			const error = await rejection(request(`https://unpinned.test:${origin.port}/`, { verifyTLS: false }))
 			expect(error.message).toMatch(/unexpected DNS lookup for unpinned\.test/)
 		} finally {
@@ -127,14 +134,20 @@ describe('resolve pins the dial target', () => {
 
 	it('validates the certificate against the name, not the pinned address', async () => {
 		const origin = await startOrigin(['secure.test'], h2Body('secure'))
-		request.setResolve([`secure.test:127.0.0.1`, `wrong.test:127.0.0.1`])
 		setTrustedRoots([origin.pem])
 		try {
-			const ok = await request(`https://secure.test:${origin.port}/`)
+			// Same pinned address, cert matches secure.test.
+			const ok = await request(`https://secure.test:${origin.port}/`, {
+				resolve: { ip: '127.0.0.1' }
+			})
 			expect(await ok.text()).toBe('secure')
 
 			// Same address, same certificate, different name: only the hostname check can fail.
-			const error = await rejection(request(`https://wrong.test:${origin.port}/`))
+			const error = await rejection(
+				request(`https://wrong.test:${origin.port}/`, {
+					resolve: { ip: '127.0.0.1' }
+				})
+			)
 			expect(error.code).toBe('ECERTVALIDATION')
 			expect(error.message).toMatch(/hostname/)
 		} finally {
@@ -142,11 +155,11 @@ describe('resolve pins the dial target', () => {
 		}
 	})
 
-	it('applies the map to every redirect hop', async () => {
+	it('keeps the pin on a same-host redirect', async () => {
 		let port = 0
-		const origin = await startOrigin(['first.test', 'second.test'], (stream, headers) => {
+		const origin = await startOrigin(['first.test'], (stream, headers) => {
 			if (headers[':path'] === '/start') {
-				stream.respond({ ':status': 302, location: `https://second.test:${port}/end` })
+				stream.respond({ ':status': 302, location: `https://first.test:${port}/end` })
 				stream.end()
 				return
 			}
@@ -154,38 +167,90 @@ describe('resolve pins the dial target', () => {
 			stream.end('end')
 		})
 		port = origin.port
-		request.setResolve(['first.test:127.0.0.1', 'second.test:127.0.0.1'])
 		try {
-			const res = await request(`https://first.test:${origin.port}/start`, { verifyTLS: false })
+			const res = await request(`https://first.test:${origin.port}/start`, {
+				resolve: { ip: '127.0.0.1' },
+				verifyTLS: false
+			})
 			expect(await res.text()).toBe('end')
-			expect(res.url).toBe(`https://second.test:${origin.port}/end`)
-			expect(origin.sni).toEqual(['first.test', 'second.test'])
+			expect(res.url).toBe(`https://first.test:${origin.port}/end`)
+			// Same host → h2 connection reused, one TLS handshake/SNI.
+			expect(origin.sni).toEqual(['first.test'])
 		} finally {
 			await origin.close()
 		}
 	})
 
+	it('drops the pin on a cross-host redirect', async () => {
+		let port = 0
+		const origin = await startOrigin(['first.test', 'other.test'], (stream, headers) => {
+			if (headers[':path'] === '/start') {
+				stream.respond({ ':status': 302, location: `https://other.test:${port}/end` })
+				stream.end()
+				return
+			}
+			stream.respond({ ':status': 200, 'content-type': 'text/plain' })
+			stream.end('end')
+		})
+		port = origin.port
+		setResolverForTests(async (hostname) => {
+			if (hostname === 'other.test') return [{ address: '127.0.0.1', family: 4 }]
+			throw Object.assign(new Error(`unexpected DNS lookup for ${hostname}`), {
+				code: 'ENOTFOUND'
+			})
+		})
+		try {
+			const res = await request(`https://first.test:${origin.port}/start`, {
+				resolve: { ip: '127.0.0.1' },
+				verifyTLS: false
+			})
+			expect(await res.text()).toBe('end')
+			expect(res.url).toBe(`https://other.test:${origin.port}/end`)
+			// Hop 1 pins first.test; hop 2 to other.test drops the pin and resolves via DNS.
+			expect(origin.sni).toEqual(['first.test', 'other.test'])
+		} finally {
+			await origin.close()
+		}
+	})
+
+	it('dials resolve.port on every same-host hop, not the URL port', async () => {
+		const urlServer = await startOrigin(['port.test'], h2Body('url-port'))
+		const pinServer = await startOrigin(['port.test'], h2Body('pin-port'))
+		try {
+			const res = await request(`https://port.test:${urlServer.port}/start`, {
+				resolve: { ip: '127.0.0.1', port: pinServer.port },
+				verifyTLS: false
+			})
+			expect(await res.text()).toBe('pin-port')
+			expect(urlServer.connections).toBe(0) // both hops dialled pinServer.port
+			expect(pinServer.connections).toBeGreaterThan(0)
+		} finally {
+			await urlServer.close()
+			await pinServer.close()
+		}
+	})
+
 	it('keeps pinned and unpinned sockets in separate pool buckets', async () => {
-		request.setResolve(['pooled.test:127.0.0.1'])
 		setResolverForTests(async () => [{ address: '127.0.0.1', family: 4 }])
 		const origin = await startOrigin(['pooled.test'], h2Body('pooled'))
-		const get = async () => {
-			const res = await request(`https://pooled.test:${origin.port}/`, { verifyTLS: false })
+		const get = async (resolve: { ip: string } | null) => {
+			const res = await request(`https://pooled.test:${origin.port}/`, {
+				...(resolve ? { resolve } : {}),
+				verifyTLS: false
+			})
 			return res.text()
 		}
 		try {
-			expect(await get()).toBe('pooled')
+			expect(await get({ ip: '127.0.0.1' })).toBe('pooled')
 			expect(origin.connections, 'pinned request opened one socket').toBe(1)
 
-			// Same origin, but reached through DNS instead of the pin: a different dial target,
+			// Same origin, reached through DNS instead of the pin: different dial target,
 			// so the pinned socket must not answer for it.
-			request.setResolve(null)
-			expect(await get()).toBe('pooled')
+			expect(await get(null)).toBe('pooled')
 			expect(origin.connections, 'unpinned request opens its own socket').toBe(2)
 
 			// The pinned bucket is still live and is reused.
-			request.setResolve(['pooled.test:127.0.0.1'])
-			expect(await get()).toBe('pooled')
+			expect(await get({ ip: '127.0.0.1' })).toBe('pooled')
 			expect(origin.connections, 'the pinned socket was pooled').toBe(2)
 		} finally {
 			await origin.close()
@@ -193,8 +258,12 @@ describe('resolve pins the dial target', () => {
 	})
 
 	it('rejects a pinned host combined with a caller-supplied proxy', async () => {
-		request.setResolve(['pinned.test:127.0.0.1'])
-		const error = await rejection(request('https://pinned.test/', { proxy: { url: 'http://127.0.0.1:9' } }))
+		const error = await rejection(
+			request('https://pinned.test/', {
+				resolve: { ip: '127.0.0.1' },
+				proxy: { url: 'http://127.0.0.1:9' }
+			})
+		)
 		expect(error.code).toBe('EBADOPTS')
 		expect(error.message).toMatch(/cannot be combined with a proxy/)
 	})
@@ -213,15 +282,62 @@ describe('resolve pins the dial target', () => {
 			close() {}
 		}
 		udp.setUdpProvider(() => blackHole)
-		request.setResolve(['h3.test:127.0.0.1'])
 		setResolverForTests(async (hostname) => {
 			throw new Error(`unexpected DNS lookup for ${hostname}`)
 		})
 		// Nothing listens on TCP/UDP port 1: TCP fails fast and QUIC ends on its 2s budget, but
 		// not before the pinned destination has received Initial packets.
-		const error = await rejection(request('https://h3.test:1/', { verifyTLS: false }))
+		const error = await rejection(
+			request('https://h3.test:1/', {
+				resolve: { ip: '127.0.0.1' },
+				verifyTLS: false
+			})
+		)
 		expect(error).toBeTruthy()
 		expect(sent.length).toBeGreaterThan(0)
 		expect(sent.every((packet) => packet.address === '127.0.0.1' && packet.port === 1)).toBe(true)
+	})
+
+	it('dials a domain ip as-is and keeps the URL host for SNI', async () => {
+		const origin = await startOrigin(['origin.test'], (stream, headers) => {
+			stream.respond({ ':status': 200, 'content-type': 'text/plain' })
+			stream.end('dialed:' + String(headers[':authority'] ?? ''))
+		})
+		setResolverForTests(async (hostname) => {
+			if (hostname === 'dial.test') return [{ address: '127.0.0.1', family: 4 }]
+			throw Object.assign(new Error(`unexpected DNS lookup for ${hostname}`), {
+				code: 'ENOTFOUND'
+			})
+		})
+		try {
+			const res = await request(`https://origin.test:${origin.port}/`, {
+				resolve: { ip: 'dial.test' },
+				verifyTLS: false
+			})
+			expect(await res.text()).toContain('dialed:origin.test')
+			expect(origin.sni).toEqual(['origin.test'])
+		} finally {
+			await origin.close()
+		}
+	})
+
+	it('a resolved request never auto-selects or reroutes through a pool proxy', async () => {
+		setProxyPool([{ url: 'http://127.0.0.1:9' }])
+		setResolverForTests(async (hostname) => {
+			throw Object.assign(new Error(`unexpected DNS lookup for ${hostname}`), {
+				code: 'ENOTFOUND'
+			})
+		})
+		const origin = await startOrigin(['directed.test'], h2Body('pinned'))
+		try {
+			const res = await request(`https://directed.test:${origin.port}/`, {
+				resolve: { ip: '127.0.0.1' },
+				verifyTLS: false
+			})
+			expect(await res.text()).toBe('pinned')
+			expect(origin.connections).toBe(1) // direct dial to the pin; the proxy pool was never consulted
+		} finally {
+			await origin.close()
+		}
 	})
 })

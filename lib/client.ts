@@ -18,7 +18,7 @@
 import { URL } from 'node:url'
 import * as zlib from 'node:zlib'
 
-import { resolveAddress } from './address-resolve.ts'
+import { assertResolveOptions, normalizeDialHost, type ResolveOptions } from './resolve-options.ts'
 import {
 	authorizedAltsvcOrigin,
 	forgetAltSvc,
@@ -114,6 +114,10 @@ export interface RequestOptions {
 	signal?: AbortSignal | null
 	jar?: Jar | null
 	proxy?: ProxyOptions | null
+	/** Per-request host → dial-target pin: dial `ip` (literal or domain) at `port` instead of
+	 * the URL host's DNS. The URL host keeps its meaning for SNI, certificate validation,
+	 * `:authority`/`Host`, cookies and the pool origin; only the dial target moves. */
+	resolve?: ResolveOptions | null
 	/** TLS-only: turn on cert chain validation (default `true`). */
 	verifyTLS?: boolean
 	/** Hellojs-specific: reuse a pooled h2 socket (default `true`); `false` forces a fresh connection. Unrelated to fetch's same-named flag. */
@@ -139,6 +143,8 @@ type NormalizedRequestOptions = Omit<RequestOptions, 'headers'> & {
 	_proxyGeneration?: number
 	/** Internal: whether this hop already recorded a proxy outcome. */
 	_proxyOutcomeBooked?: boolean
+	/** Internal: the host that captured this hop's resolve pin; a cross-host redirect drops it. */
+	_resolveHost?: string
 }
 
 // `HeaderMap` is intentionally richer than the cross-runtime `HeadersInit`. Only the internals
@@ -358,7 +364,7 @@ async function prepareBody(opts: NormalizedRequestOptions): Promise<PreparedBody
 function observeAltSvc(headers: H1Headers, opts: NormalizedRequestOptions, status: number): void {
 	// A proxied or pinned request never dialled the origin through DNS, so an alternative it
 	// advertises must not be cached for later (unpinned, unproxied) requests.
-	if (opts.proxy || resolveAddress(hostOfUrl(opts.url))) return
+	if (opts.proxy || opts.resolve) return
 	if (status === 421) {
 		forgetAltSvc(opts.url)
 		return
@@ -415,6 +421,25 @@ function wireAltSvcFrame(conn: Connection, origin: string): void {
 	})
 }
 
+/**
+ * Resolve this hop's dial target from the per-request `resolve` option. The pin is captured
+ * on the first hop (`_resolveHost`); a cross-host redirect drops it (`host !== _resolveHost`).
+ * Returns `{ ip, port }` with the port already defaulted to the URL's port.
+ */
+function resolveForHop(
+	opts: NormalizedRequestOptions,
+	host: string,
+	port: number
+): { ip: string; port: number } | null {
+	if (opts.resolve == null) return null
+	opts._resolveHost ??= host
+	if (host !== opts._resolveHost) return null
+	return {
+		ip: normalizeDialHost(opts.resolve.ip),
+		port: opts.resolve.port ?? port
+	}
+}
+
 async function performRequest(opts: NormalizedRequestOptions): Promise<Response> {
 	throwIfAborted(opts.signal)
 	const url = buildUrl(opts)
@@ -443,11 +468,11 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	// dials the installed address. A caller-supplied proxy owns DNS, so the two cannot both be
 	// honoured; an auto-selected proxy from an earlier hop is simply dropped, since the pin is
 	// the more specific instruction.
-	const pinnedAddress = resolveAddress(host)
-	if (pinnedAddress) {
+	const resolveTarget = resolveForHop(opts, host, port)
+	if (resolveTarget) {
 		if (opts.proxy && opts._autoProxy !== true) {
 			throw new HellojsError(
-				`resolve pins ${host} to ${pinnedAddress}, which cannot be combined with a proxy (the proxy owns DNS)`,
+				`resolve pins ${host} to ${resolveTarget.ip}:${resolveTarget.port}, which cannot be combined with a proxy (the proxy owns DNS)`,
 				'EBADOPTS'
 			)
 		}
@@ -461,7 +486,7 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	// redirect to a different host cannot inherit a stale proxy. `opts.proxy` holds the selected
 	// proxy for this hop; `_autoProxy` preserves the caller's "decide for me" intent across hops
 	// and outer retries. A pinned host never takes this path: the address IS the route.
-	const autoRouting = !pinnedAddress && (opts.proxy === undefined || opts._autoProxy === true)
+	const autoRouting = !resolveTarget && (opts.proxy === undefined || opts._autoProxy === true)
 	if (autoRouting) {
 		opts._autoProxy = true
 		const routed = await resolveAutoProxy(host, { signal: opts.signal })
@@ -485,13 +510,14 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	const origin = originKey(url)
 	// A pinned host ignores Alt-Svc: following an advertised alternative would dial an address the
 	// caller did not pin, which defeats the point of pinning.
-	let alt = opts.proxy || pinnedAddress ? null : selectAltSvc(origin, host, port)
+	let alt = opts.proxy || resolveTarget ? null : selectAltSvc(origin, host, port)
 	// An h3 alternative is useless without a datagram socket; fall back to the normal race.
 	if (alt?.hint === 'h3' && !udpAvailable()) alt = null
 	// The origin's own dial target: the pin when there is one, otherwise the URL hostname.
-	const originDialHost = pinnedAddress ?? host
+	const originDialHost = resolveTarget?.ip ?? host
+	const originDialPort = resolveTarget?.port ?? port
 	let dialHost = alt?.host ?? originDialHost
-	let dialPort = alt?.port ?? port
+	let dialPort = alt?.port ?? originDialPort
 	const identityFor = (targetHost: string, targetPort: number): PoolIdentity => ({
 		originHost: host,
 		originPort: port,
@@ -535,14 +561,14 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 					},
 					alt?.hint ?? null,
 					origin,
-					{ host: originDialHost, port, sniHost: host }
+					{ host: originDialHost, port: originDialPort, sniHost: host }
 				)
 				conn = result.conn
 				usedAlternative = result.usedAlternative
 				// A failed h3 hint falls back to the origin, so the socket must be pooled under
 				// the origin dial target rather than the dead alternative's key. A pinned origin
 				// keeps its address here too, or an unpinned request could reuse that socket.
-				if (!usedAlternative) identity = identityFor(originDialHost, port)
+				if (!usedAlternative) identity = identityFor(originDialHost, originDialPort)
 				break
 			} catch (e) {
 				// A cached alternative may have gone away: mark it broken and let the retry use TCP.
@@ -558,7 +584,7 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 				// proxies for this request, a caller-supplied proxy keeps its own verdict, and a
 				// pinned host's route is the address itself.
 				let canReroute =
-					!pinnedAddress &&
+					!resolveTarget &&
 					opts._autoProxy === true &&
 					attempt === 0 &&
 					!opts.signal?.aborted &&
@@ -574,7 +600,7 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 				}
 				const next = canReroute ? rerouteProxy(host, tried) : null
 				if (!next) {
-					if (blocked && !pinnedAddress && opts._autoProxy === true) throw blockedTargetError(host, e)
+					if (blocked && !resolveTarget && opts._autoProxy === true) throw blockedTargetError(host, e)
 					// Every route the pool offered has now been tried; surface that instead of the
 					// last proxy's private error. A caller-supplied proxy keeps its own diagnosis.
 					if (opts._autoProxy === true && tried.size > 0) {
@@ -591,8 +617,8 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 				tried.add(proxyKeyOf(next.proxy))
 				alt = null
 				dialHost = originDialHost
-				dialPort = port
-				identity = identityFor(originDialHost, port)
+				dialPort = originDialPort
+				identity = identityFor(originDialHost, originDialPort)
 			}
 		}
 		if (opts.keepalive !== false && conn.alpn && conn.alpn !== 'http/1.1') {
@@ -607,7 +633,7 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	// h2 ALTSVC frames (RFC 7838 §4) carry the same information as the response header. Wire
 	// once per session; stream-level frames with an empty Origin use this connection's origin
 	// (the h2 pool is per-origin).
-	if (conn.alpn === 'h2' && conn.h2Session && !opts.proxy && !pinnedAddress) wireAltSvcFrame(conn, origin)
+	if (conn.alpn === 'h2' && conn.h2Session && !opts.proxy && !resolveTarget) wireAltSvcFrame(conn, origin)
 
 	// Build headers
 	const userHeaders: HeaderMap = headersToRecord(opts.headers)
@@ -1748,6 +1774,7 @@ function hostOfUrl(raw: string): string {
 async function performWithRetry(opts: NormalizedRequestOptions): Promise<Response> {
 	assertNoLegacyResponseOptions(toPublicOptions(opts))
 	assertProxyOptions(opts.proxy)
+	assertResolveOptions(opts.resolve)
 	const policy = opts.retry || {}
 	const limit = policy.limit ?? 0
 	const methods = policy.methods ?? ['GET', 'HEAD', 'OPTIONS']
