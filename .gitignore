@@ -3,6 +3,7 @@ node_modules/
 .sonarlint/*
 package-lock.json.bak
 coverage/
+opencode.json
 
 # Captures, scratch, generated keys
 test/bench/.out/
