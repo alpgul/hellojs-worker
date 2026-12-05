@@ -146,19 +146,38 @@
 
 					<!-- Resolve / IP Pool -->
 					<div class="tabpanel" id="tab-resolve">
-						<label class="field-label">Resolve pins (curl --resolve)</label>
-						<div class="kv-table resolve-table">
-							<div class="kv-header">
-								<span>Host</span><span>Address</span><span>Source</span><span></span>
-							</div>
-							<div class="kv-body" id="resolve-rows"></div>
-						</div>
-						<div class="btn-row">
-							<button class="btn-add" id="add-resolve" type="button">+ Add resolve</button>
+						<label class="field-label">Resolve (per-request)</label>
+						<div class="field-row">
+							<input
+								type="text"
+								id="resolve-ip"
+								placeholder="ip or domain (e.g. 203.0.113.10 or edge.cdn.example)"
+								autocomplete="off"
+								spellcheck="false"
+							/>
+							<input
+								type="text"
+								id="resolve-port"
+								placeholder="port (optional)"
+								autocomplete="off"
+								spellcheck="false"
+							/>
+							<input
+								type="text"
+								id="resolve-source"
+								readonly
+								tabindex="-1"
+								title="Pin source"
+								value="manual"
+							/>
+							<button class="btn-add" id="set-resolve" type="button">Set</button>
+							<button class="btn-add" id="clear-resolve" type="button">Clear</button>
 							<button class="btn-add" id="use-url-host" type="button">Use URL host</button>
 						</div>
+						<div id="resolve-current" class="hint" style="margin-top: 8px"></div>
 						<p class="hint">
-							Pins only the dial address. SNI, Host and certificate validation keep the URL host.
+							Dials `ip` (literal or domain) at `port` instead of the URL host's DNS. SNI, Host and
+							certificate validation keep the URL host.
 						</p>
 
 						<div class="panel-divider">

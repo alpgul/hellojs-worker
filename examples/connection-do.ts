@@ -151,11 +151,8 @@ export class StudioDO extends DurableObject<Env> {
 			if (controller) options.signal = controller.signal
 		}
 
-		// Per-request resolve pins (curl --resolve). Isolate-global, so clear in finally.
-		const resolveEntries = payload.resolve ?? []
-		if (resolveEntries.length) {
-			request.setResolve(resolveEntries.map((e) => `${e.host}:${e.address}`))
-		}
+		// Per-request resolve pin rides on `options.resolve` (built by buildRequestOptions);
+		// no isolate-global state to install or clear here.
 
 		const t0 = Date.now()
 		let headersAt: number | null = null
@@ -195,7 +192,6 @@ export class StudioDO extends DurableObject<Env> {
 			observability.off('request:firstByte', onFirstByte)
 			observability.off('request:end', onEnd)
 			observability.off('request:error', onError)
-			request.setResolve(null)
 			if (controller) controller?.abort()
 		}
 

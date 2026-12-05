@@ -39,7 +39,7 @@ function isPrivateAddress(address: string): boolean {
 /**
  * Resolve an `ip` form parameter to a public IP literal safe to pin a Durable Object request to.
  * Accepts IPv4 or IPv6, with or without `[...]`; normalizes to the unbracketed literal that
- * `request.setResolve()` expects.
+ * `the per-request options.resolve.ip` expects.
  */
 export function resolvePinAddress(raw: string | null): PinAddressResult {
 	const value = raw?.trim() ?? ''
