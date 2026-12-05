@@ -5,7 +5,7 @@
 // package's own name resolves via package.json "exports" -> "types" -> index.d.ts, so this
 // program sees exactly what a consumer's `tsc` sees and never the .ts sources behind it.
 
-import request, { HellojsError, TLS, getResolve, setPoolConfig, setResolve } from '@unreleased/hellojs'
+import request, { HellojsError, TLS, setPoolConfig } from '@unreleased/hellojs'
 
 import type {
 	HellojsErrorCode,
@@ -17,8 +17,7 @@ import type {
 	RegisteredHttpMethod,
 	RedirectMode,
 	DefaultsFn,
-	RequestBodyValue,
-	ResolveEntry
+	RequestBodyValue
 } from '@unreleased/hellojs'
 
 async function smoke(): Promise<void> {
@@ -268,15 +267,15 @@ async function smoke(): Promise<void> {
 	void request.udp.udpAvailable()
 	void TlsCtor
 
-	// Origin IP pinning: the map is global, reports its canonical entries, and clears with null.
-	const pins: ResolveEntry[] = request.getResolve()
-	request.setResolve(['example.com:203.0.113.10', 'v6.example.com:2001:db8::1'])
-	request.setResolve(null)
-	void pins
-	// @ts-expect-error a pin is installed globally, never per call
-	await request('https://example.com', { resolve: ['example.com:203.0.113.10'] })
-	void setResolve(['example.com:203.0.113.10'])
-	void getResolve()
+	// Per-request resolve: ip may be an IP literal or a domain, port is optional.
+	const r1 = await request('https://example.com', {
+		resolve: { ip: '203.0.113.10' }
+	})
+	void r1
+	await request('https://example.com', {
+		resolve: { ip: 'edge.cdn.example', port: 8443 }
+	})
+	request.defaults({ resolve: { ip: '203.0.113.10' } })
 }
 
 void smoke
