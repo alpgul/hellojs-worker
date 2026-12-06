@@ -369,10 +369,10 @@ function bodyNeedsContentType(p: StudioRequestPayload): boolean {
 	return p.body != null && TEXT_BODY_METHODS.has(p.method) && p.bodyType !== 'none'
 }
 
-function resolveProxy(config: ProxyConfig | null, notes: string[]): ProxyOptions | null {
+function resolveProxy(config: ProxyConfig | null, notes: string[]): ProxyOptions | null | undefined {
 	if (!config) return null
 	if (config.mode === 'direct') return null
-	if (config.mode === 'auto') return null // hellojs auto-routing decides
+	if (config.mode === 'auto') return undefined // hellojs auto-routing decides
 	if (config.mode === 'manual') {
 		if (!config.url) {
 			notes.push('manual proxy selected but no URL given — using direct')
