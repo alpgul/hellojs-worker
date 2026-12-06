@@ -36,7 +36,8 @@ describe('assertResolveOptions', () => {
 			{ ip: 'https://x' },
 			{ ip: 'x:443' },
 			{ ip: 'x/path' },
-			{ ip: 'x#frag' }
+			{ ip: 'x#frag' },
+			{ ip: 'x%.y' } // HOST_CHARS'ı geçer ama URL parse'ını bozar -> catch bloğu
 		]) {
 			expect(
 				codeOf(() => assertResolveOptions(bad as ResolveOptions)),

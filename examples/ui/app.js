@@ -240,7 +240,24 @@ function bindEvents() {
 		renderParams()
 	})
 	els.setResolve.addEventListener('click', () => {
-		state.resolve = { ip: '', port: '', source: 'manual' }
+		const ip = els.resolveIp.value.trim()
+		if (!ip) {
+			toast('Enter an IP or domain first', 'warn')
+			els.resolveIp.focus()
+			return
+		}
+		let port = undefined
+		const rawPort = els.resolvePort.value.trim()
+		if (rawPort !== '') {
+			const p = Number(rawPort)
+			if (!Number.isInteger(p) || p < 1 || p > 65535) {
+				toast('Port must be an integer between 1 and 65535', 'error')
+				els.resolvePort.focus()
+				return
+			}
+			port = p
+		}
+		state.resolve = { ip, port, source: 'manual' }
 		renderResolve()
 	})
 	els.clearResolve.addEventListener('click', () => {
@@ -411,23 +428,11 @@ function renderParams() {
 }
 
 function renderResolve() {
-	const container = els.resolveRows
-	container.innerHTML = ''
-	if (!state.resolve) {
-		els.resolveCurrent.textContent = ''
-		return
-	}
 	const r = state.resolve
-	const row = document.createElement('div')
-	row.className = 'kv-row'
-	row.innerHTML = `
-		<input placeholder="ip or domain" value="${esc(r.ip)}" data-field="ip" autocomplete="off" spellcheck="false">
-		<input placeholder="port" value="${esc(r.port)}" data-field="port" autocomplete="off" spellcheck="false">
-		<input value="${esc(r.source || 'manual')}" readonly tabindex="-1" title="Pin source">
-		<button class="btn-del" type="button" title="Clear resolve pin" aria-label="Clear resolve pin">×</button>
-	`
-	container.appendChild(row)
-	els.resolveCurrent.textContent = `Pin: ${r.ip}${r.port ? ':' + r.port : ''} (${r.source || 'manual'})`
+	els.resolveIp.value = (r && r.ip) ?? ''
+	els.resolvePort.value = r && r.port != null ? String(r.port) : ''
+	els.resolveSource.value = (r && r.source) ?? 'manual'
+	els.resolveCurrent.textContent = r ? `Pin: ${r.ip}${r.port ? ':' + r.port : ''} (${r.source || 'manual'})` : ''
 }
 
 function renderProxyPool() {

@@ -12,7 +12,7 @@ import { DurableObject } from 'cloudflare:workers'
 import request, { setPoolConfig } from '../index.ts'
 import { observability } from '../lib/observability.ts'
 import { getPoolConfig, pooledCount, poolStats } from '../lib/pool.ts'
-import { wilsonLower } from '../lib/proxy-score.ts'
+import { setProxyPool, getProxyList } from '../lib/proxy-store.ts'
 import { type ConnSummary } from '../lib/tls-summary.ts'
 
 import roots from './root-certificates.ts'
@@ -27,6 +27,8 @@ import {
 	DEFAULT_PROFILE,
 	MAX_RESPONSE_BODY_MB
 } from './studio-spec.ts'
+
+import type { ProxyOptions } from '../lib/client.ts'
 
 // One named DO holds the keep-alive pool so socket reuse is deterministic across
 // Worker calls. Set once per isolate.
@@ -44,6 +46,16 @@ interface StoredProxy {
 	fail: number
 	lastOutcome: 'ok' | 'fail' | null
 	addedAt: string
+}
+
+/** Map a persisted proxy record to the shape the library proxy pool expects. */
+function toProxyOptions(p: StoredProxy): ProxyOptions {
+	return {
+		url: p.url,
+		authorization: p.authorization ?? undefined,
+		headers: p.headers ?? undefined,
+		keepAlive: p.keepAlive
+	}
 }
 
 /** Public view of one proxy slot, as returned by GET /api/proxies. */
@@ -70,6 +82,12 @@ export class StudioDO extends DurableObject<Env> {
 		ctx.blockConcurrencyWhile(async () => {
 			const stored = await this.ctx.storage.get<StoredProxy[]>('proxies')
 			this.proxies = stored ?? []
+			// Seed the library proxy pool so persisted proxies are routable.
+			try {
+				setProxyPool((this.proxies ?? []).map(toProxyOptions))
+			} catch (e) {
+				console.warn('failed to seed proxy pool from storage', e)
+			}
 		})
 	}
 
@@ -144,10 +162,14 @@ export class StudioDO extends DurableObject<Env> {
 		const { options, effective, notes } = buildRequestOptions(payload)
 
 		// Apply timeout via an AbortController (RequestOptions has no timeout field).
+		// The deadline stays armed while the body is consumed; it is cleared (and the
+		// controller aborted) only after readResponse finishes, so a slow body still
+		// respects the timeout instead of being destroyed as soon as headers arrive.
+		let timer: ReturnType<typeof setTimeout> | null = null
 		let controller: AbortController | null = null
 		if (payload.timeoutMs) {
 			controller = new AbortController()
-			setTimeout(() => controller?.abort(), payload.timeoutMs)
+			timer = setTimeout(() => controller?.abort(), payload.timeoutMs)
 			if (controller) options.signal = controller.signal
 		}
 
@@ -187,12 +209,6 @@ export class StudioDO extends DurableObject<Env> {
 			res = await request(target.url.toString(), options)
 		} catch (e) {
 			err = e
-		} finally {
-			observability.off('request:headersSent', onHeadersSent)
-			observability.off('request:firstByte', onFirstByte)
-			observability.off('request:end', onEnd)
-			observability.off('request:error', onError)
-			if (controller) controller?.abort()
 		}
 
 		const totalMs = endAt ?? (errorEv as { durationMs?: number } | null)?.durationMs ?? Date.now() - t0
@@ -209,12 +225,31 @@ export class StudioDO extends DurableObject<Env> {
 			totalMs
 		}
 
-		// Connection summary from the observability end event (best effort).
+		// Read and cap the response body while the deadline is still armed. A body read
+		// that fails is reported as `error` on the result envelope instead of failing the
+		// whole request.
+		let response: StudioExecuteResult['response'] = null
+		if (!err && res) {
+			try {
+				response = await this.readResponse(res)
+			} catch (e) {
+				err = e
+			}
+		}
+
+		// Final cleanup: stop the deadline, tear down any still-open stream and detach
+		// the observability listeners only after the body has been read. Connection and
+		// timing are computed here so request:end (fired when the body completes) is seen.
+		if (timer) clearTimeout(timer)
+		if (controller) controller?.abort()
+		observability.off('request:headersSent', onHeadersSent)
+		observability.off('request:firstByte', onFirstByte)
+		observability.off('request:end', onEnd)
+		observability.off('request:error', onError)
+
 		const connSummary = (endEv as { tls?: ConnSummary | null } | null)?.tls ?? null
 		const connection = connectionFromSummary(connSummary ?? {})
 
-		// Read and cap the response body.
-		let response: StudioExecuteResult['response'] = null
 		let error: StudioExecuteResult['error'] = null
 
 		if (err) {
@@ -223,8 +258,6 @@ export class StudioDO extends DurableObject<Env> {
 					? String((err as { code: unknown }).code)
 					: 'ERR_UNKNOWN'
 			error = { code, message: err instanceof Error ? err.message : String(err) }
-		} else if (res) {
-			response = await this.readResponse(res)
 		}
 
 		const result: StudioExecuteResult = {
@@ -264,8 +297,20 @@ export class StudioDO extends DurableObject<Env> {
 			}
 			case 'PUT': {
 				const body = await safeJson(req)
-				const b = body as Record<string, unknown> | null
-				const list = b && b.proxies && Array.isArray(b.proxies) ? b.proxies : []
+				if (!body || typeof body !== 'object' || Array.isArray(body)) {
+					return Response.json(
+						{ error: { code: 'EVALIDATION', message: 'invalid proxy list' } },
+						{ status: 400 }
+					)
+				}
+				const b = body as Record<string, unknown>
+				if (!Array.isArray(b.proxies)) {
+					return Response.json(
+						{ error: { code: 'EVALIDATION', message: 'proxies array is required' } },
+						{ status: 400 }
+					)
+				}
+				const list = b.proxies
 				const normalized: StoredProxy[] = []
 				for (const entry of list) {
 					if (!entry || typeof entry !== 'object') continue
@@ -307,18 +352,14 @@ export class StudioDO extends DurableObject<Env> {
 	}
 
 	private proxyViews(): ProxyView[] {
-		return this.proxies.map((p) => {
-			const n = p.success + p.fail
-			const score = n <= 0 ? 0.5 : wilsonLower(p.success, p.fail)
-			return {
-				url: p.url,
-				success: p.success,
-				fail: p.fail,
-				score: Number(score.toFixed(4)),
-				lastOutcome: p.lastOutcome,
-				live: p.lastOutcome !== 'fail'
-			}
-		})
+		return getProxyList().map((p) => ({
+			url: p.url,
+			success: p.success,
+			fail: p.fail,
+			score: Number(p.score.toFixed(4)),
+			lastOutcome: p.lastOutcome,
+			live: p.live
+		}))
 	}
 
 	private async addProxy(input: {
@@ -348,6 +389,12 @@ export class StudioDO extends DurableObject<Env> {
 	private async saveProxies(proxies: StoredProxy[]): Promise<void> {
 		this.proxies = proxies
 		await this.ctx.storage.put('proxies', proxies)
+		// Keep the library pool in sync so persisted proxies are actually routed.
+		try {
+			setProxyPool(proxies.map(toProxyOptions))
+		} catch (e) {
+			console.warn('failed to sync proxy pool', e)
+		}
 	}
 
 	// ------------------------------------------------------------------ body
@@ -362,16 +409,32 @@ export class StudioDO extends DurableObject<Env> {
 
 		if (res.body) {
 			const reader = res.body.getReader()
-			while (true) {
-				const { done, value } = await reader.read()
-				if (done) break
-				if (!truncated) {
-					chunks.push(Buffer.from(value!))
-					total += value!.byteLength
-					if (total > maxBytes) truncated = true
+			try {
+				while (true) {
+					const { done, value } = await reader.read()
+					if (done) break
+					if (!truncated) {
+						// Keep only the bytes that still fit before the cap; once the limit
+						// is reached, cancel the reader so an indefinite response returns
+						// its capped preview instead of reading forever.
+						if (total + value!.byteLength > maxBytes) {
+							chunks.push(Buffer.from(value!.slice(0, maxBytes - total)))
+							total = maxBytes
+							truncated = true
+							try {
+								await reader.cancel()
+							} catch {
+								/* ignore */
+							}
+							break
+						}
+						chunks.push(Buffer.from(value!))
+						total += value!.byteLength
+					}
 				}
+			} finally {
+				reader.releaseLock()
 			}
-			reader.releaseLock()
 		}
 
 		const raw = Buffer.concat(chunks)
