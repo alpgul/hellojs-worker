@@ -9,19 +9,17 @@ const CHROME_147_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebK
 
 // Insertion order is the wire order for HTTP/2 request headers.
 const CHROME_147_HEADERS = Object.freeze({
+	'sec-ch-ua-platform': '"macOS"',
+	'user-agent': CHROME_147_UA,
 	'sec-ch-ua': '"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"',
 	'sec-ch-ua-mobile': '?0',
-	'sec-ch-ua-platform': '"macOS"',
-	'upgrade-insecure-requests': '1',
-	'user-agent': CHROME_147_UA,
-	'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
-	'sec-fetch-site': 'none',
-	'sec-fetch-mode': 'navigate',
-	'sec-fetch-user': '?1',
-	'sec-fetch-dest': 'document',
+	'accept': '*/*',
+	'sec-fetch-site': 'same-origin',
+	'sec-fetch-mode': 'cors',
+	'sec-fetch-dest': 'empty',
 	'accept-encoding': 'gzip, deflate, br, zstd',
 	'accept-language': 'en-US,en;q=0.9,es;q=0.8',
-	'priority': 'u=0, i',
+	'priority': 'u=1, i',
 })
 
 const profile = {
