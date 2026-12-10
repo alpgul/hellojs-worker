@@ -22,12 +22,14 @@ function capture(): { transport: H2Transport; bytes: () => Buffer } {
 	return { transport, bytes: () => Buffer.concat(chunks) }
 }
 
-// What the browser sent, minus `referer` (a page-navigation header no bare fetch carries).
+// The profile's minimal bare-fetch header block in its declared wire order. It is a subset of
+// the navigation capture: no `upgrade-insecure-requests`, `sec-fetch-user` or `referer`, with
+// fetch-appropriate accept/sec-fetch values.
 const EXPECTED_NAMES = [
 	':method', ':authority', ':scheme', ':path',
-	'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'upgrade-insecure-requests',
-	'user-agent', 'accept', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-user',
-	'sec-fetch-dest', 'accept-encoding', 'accept-language', 'priority'
+	'sec-ch-ua-platform', 'user-agent', 'sec-ch-ua', 'sec-ch-ua-mobile',
+	'accept', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest',
+	'accept-encoding', 'accept-language', 'priority'
 ]
 
 // Chrome sets END_STREAM (a GET ends with HEADERS), END_HEADERS (block fits one frame) and
