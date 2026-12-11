@@ -7,6 +7,7 @@
 import { isPrivateHost } from './proxy-policy.ts'
 
 import type { HttpMethod, RedirectMode, ProxyOptions, RetryPolicy, RequestOptions } from '../index.ts'
+import type { RequestKind } from '../lib/profiles/types.ts'
 
 /** One editable header row. */
 export interface HeaderEntry {
@@ -40,6 +41,8 @@ export interface StudioRequestPayload {
 	body?: string | null
 	bodyType: 'none' | 'json' | 'text' | 'form'
 	profile?: string | null
+	/** Header shape; null/omitted lets hellojs infer it from Sec-Fetch-* headers. */
+	kind?: RequestKind | null
 	keepalive?: boolean | null
 	redirect?: RedirectMode | null
 	verifyTLS?: boolean | null
@@ -101,6 +104,7 @@ export interface StudioEffectiveRequest {
 	proxy: { mode: string; url: string | null } | null
 	resolve: StudioResolveEntry | null
 	profile: string | null
+	kind: RequestKind | null
 	keepalive: boolean
 }
 
@@ -159,6 +163,12 @@ function isHttpMethod(value: unknown): value is HttpMethod {
 
 function isRedirectMode(value: unknown): value is RedirectMode {
 	return value === 'follow' || value === 'manual' || value === 'error'
+}
+
+const REQUEST_KINDS = ['navigate', 'link', 'form', 'fetch', 'image'] as const
+
+function isRequestKind(value: unknown): value is RequestKind {
+	return typeof value === 'string' && (REQUEST_KINDS as readonly string[]).includes(value)
 }
 
 /** Parse and validate the caller payload. Throws StudioValidationError on problems. */
@@ -226,6 +236,8 @@ export function validatePayload(raw: unknown): StudioRequestPayload {
 	}
 
 	const profile = isBlank(p.profile) ? null : String(p.profile)
+	// An unknown kind is ignored so the request falls back to inference.
+	const kind = isRequestKind(p.kind) ? p.kind : null
 	const keepalive = p.keepalive === undefined ? true : Boolean(p.keepalive)
 	const redirect = isRedirectMode(p.redirect) ? p.redirect : 'follow'
 	const verifyTLS = p.verifyTLS === undefined ? true : Boolean(p.verifyTLS)
@@ -251,6 +263,7 @@ export function validatePayload(raw: unknown): StudioRequestPayload {
 		body,
 		bodyType,
 		profile: profile ?? DEFAULT_PROFILE,
+		kind,
 		keepalive,
 		redirect,
 		verifyTLS,
@@ -346,6 +359,7 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 		keepalive: p.keepalive ?? true,
 		proxy,
 		profile: p.profile ?? DEFAULT_PROFILE,
+		kind: p.kind ?? undefined,
 		retry: p.retry ?? undefined,
 		resolve: resolve ? { ip: resolve.ip, ...(resolve.port !== undefined ? { port: resolve.port } : {}) } : undefined
 	}
@@ -359,6 +373,7 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 		proxy: proxy ? { mode: proxyMode, url: proxy.url ?? null } : { mode: 'direct', url: null },
 		resolve: resolve,
 		profile: p.profile ?? DEFAULT_PROFILE,
+		kind: p.kind ?? null,
 		keepalive: p.keepalive ?? true
 	}
 

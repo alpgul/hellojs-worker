@@ -11,6 +11,7 @@ const state = {
 	body: '',
 	bodyType: 'none',
 	profile: 'chrome147-mac',
+	kind: '',
 	keepalive: true,
 	redirect: 'follow',
 	verifyTLS: true,
@@ -60,6 +61,7 @@ const els = {
 	validateJson: document.getElementById('validate-json'),
 
 	profile: document.getElementById('profile'),
+	kind: document.getElementById('kind'),
 	keepalive: document.getElementById('keepalive'),
 	redirect: document.getElementById('redirect'),
 	verifyTLS: document.getElementById('verifyTLS'),
@@ -197,6 +199,9 @@ function bindEvents() {
 
 	els.profile.addEventListener('change', (e) => {
 		state.profile = e.target.value
+	})
+	els.kind.addEventListener('change', (e) => {
+		state.kind = e.target.value
 	})
 	els.keepalive.addEventListener('change', (e) => {
 		state.keepalive = e.target.checked
@@ -381,6 +386,7 @@ function render() {
 	renderProxyPool()
 	renderResolve()
 	renderProfileSelect()
+	els.kind.value = state.kind
 }
 
 function renderProfileSelect(profiles) {
@@ -781,6 +787,7 @@ function buildPayload() {
 		body: state.bodyType === 'none' ? null : state.body,
 		bodyType: state.bodyType,
 		profile: state.profile || 'chrome147-mac',
+		kind: state.kind || null,
 		keepalive: state.keepalive,
 		redirect: state.redirect,
 		verifyTLS: state.verifyTLS,
@@ -933,6 +940,7 @@ function displayResult(result) {
 		['URL', req.url ?? '–'],
 		['Method', req.method ?? '–'],
 		['Profile', req.profile ?? '–'],
+		['Kind', req.kind ?? 'auto (inferred)'],
 		['Keepalive', String(req.keepalive ?? '–')],
 		['Proxy', req.proxy ? req.proxy.mode + ' ' + (req.proxy.url ?? '–') : 'direct'],
 		[
@@ -1052,6 +1060,7 @@ function loadHistoryEntry(entry) {
 	state.body = entry.body || ''
 	state.bodyType = entry.bodyType || 'none'
 	state.profile = entry.profile || 'chrome147-mac'
+	state.kind = entry.kind || ''
 	state.keepalive = entry.keepalive !== false
 	state.redirect = entry.redirect || 'follow'
 	state.verifyTLS = entry.verifyTLS !== false
@@ -1073,6 +1082,7 @@ function loadHistoryEntry(entry) {
 	els.bodyType.value = state.bodyType
 	els.body.value = state.body
 	els.profile.value = state.profile
+	els.kind.value = state.kind
 	els.keepalive.checked = state.keepalive
 	els.redirect.value = state.redirect
 	els.verifyTLS.checked = state.verifyTLS
@@ -1133,6 +1143,7 @@ function newRequestEntry() {
 	state.body = ''
 	state.bodyType = 'none'
 	state.profile = 'chrome147-mac'
+	state.kind = ''
 	state.keepalive = true
 	state.redirect = 'follow'
 	state.verifyTLS = true
@@ -1147,6 +1158,7 @@ function newRequestEntry() {
 	els.bodyType.value = 'none'
 	els.body.value = ''
 	els.profile.value = 'chrome147-mac'
+	els.kind.value = ''
 	els.keepalive.checked = true
 	els.redirect.value = 'follow'
 	els.verifyTLS.checked = true

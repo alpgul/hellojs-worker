@@ -230,6 +230,7 @@ export function makeEntry(payload, result) {
 		body: payload.body,
 		bodyType: payload.bodyType,
 		profile: payload.profile,
+		kind: payload.kind,
 		keepalive: payload.keepalive,
 		proxy: payload.proxy,
 		resolve: payload.resolve,

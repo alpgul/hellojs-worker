@@ -231,6 +231,18 @@
 					<div class="tabpanel" id="tab-options">
 						<label class="field-label" for="profile">Profile</label>
 						<select id="profile"></select>
+						<label class="field-label" for="kind">Header shape (kind)</label>
+						<select id="kind">
+							<option value="">Auto (infer from Sec-Fetch-* headers)</option>
+							<option value="navigate">navigate</option>
+							<option value="link">link</option>
+							<option value="form">form</option>
+							<option value="fetch">fetch</option>
+							<option value="image">image</option>
+						</select>
+						<p class="hint">
+							Auto uses the caller's Sec-Fetch-Dest/Mode; without a signal it uses the fetch shape.
+						</p>
 						<label class="ck-row"
 							><input type="checkbox" id="keepalive" checked /> keepalive (reuse pooled connection)</label
 						>
