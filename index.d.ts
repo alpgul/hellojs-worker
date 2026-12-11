@@ -248,6 +248,8 @@ export interface RequestOptions {
 	retry?: RetryPolicy
 	/** Profile name, or an inline profile object shaped like lib/profiles/types.ts `Profile`. */
 	profile?: ProfileName | Record<string, unknown>
+	/** Request shape. When omitted, inferred from caller Sec-Fetch-* headers, else `fetch`. */
+	kind?: 'navigate' | 'link' | 'form' | 'fetch' | 'image'
 }
 
 /** Fetch-style init accepted as the second argument. */

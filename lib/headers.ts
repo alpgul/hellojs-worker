@@ -13,7 +13,7 @@
 
 import { HellojsError } from './errors.ts'
 
-import type { Profile } from './profiles/types.ts'
+import type { HeaderShape, Profile, RequestKind } from './profiles/types.ts'
 
 export type HeaderValue = string | string[] | number | boolean | null | undefined
 export type HeaderMap = Record<string, HeaderValue>
@@ -21,6 +21,20 @@ export type HeaderMap = Record<string, HeaderValue>
 const DEFAULT_FIXED_HEADERS = ['user-agent', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform']
 
 const DEFAULT_PSEUDO_ORDER = [':method', ':authority', ':scheme', ':path']
+const BODY_METHODS = new Set(['post', 'put', 'patch', 'delete'])
+
+export interface RequestKindInput {
+	explicitKind?: RequestKind | null
+	method?: string
+	hasBody?: boolean
+	headers?: HeaderMap | null
+}
+
+export interface ShapeSelectInput {
+	kind: RequestKind
+	redirected?: boolean
+	afterForm?: boolean
+}
 
 function pseudoOrderFromProfile(profile?: Profile | null): string[] {
 	const o = profile?.http2?.pseudoHeaderOrder
@@ -32,30 +46,128 @@ function fixedHeadersFor(profile?: Profile | null): Set<string> {
 	return new Set(names.map((n) => String(n).toLowerCase()))
 }
 
+function headerValue(input: HeaderValue): string {
+	return Array.isArray(input) ? String(input[0] ?? '') : String(input ?? '')
+}
+
+function callerHeaderValue(userHeaders: HeaderMap | null | undefined, name: string): string | undefined {
+	if (!userHeaders) return undefined
+	for (const [k, v] of Object.entries<HeaderValue>(userHeaders)) {
+		if (k.toLowerCase() === name) return headerValue(v)
+	}
+	return undefined
+}
+
+function callerHeaderNames(userHeaders: HeaderMap | null | undefined): Set<string> {
+	const out = new Set<string>()
+	for (const k of Object.keys(userHeaders || {})) out.add(k.toLowerCase())
+	return out
+}
+
+function resolveRequestKind({ explicitKind, method, hasBody, headers }: RequestKindInput): RequestKind {
+	if (explicitKind != null) return explicitKind
+	const m = (method || 'GET').toLowerCase()
+	const body = hasBody === true || BODY_METHODS.has(m)
+	const dest = callerHeaderValue(headers, 'sec-fetch-dest')?.toLowerCase()
+	const mode = callerHeaderValue(headers, 'sec-fetch-mode')?.toLowerCase()
+	const hasReferer = callerHeaderNames(headers).has('referer')
+
+	if (dest === 'document' || dest === 'iframe' || dest === 'frame') {
+		if (body) return 'form'
+		return hasReferer ? 'link' : 'navigate'
+	}
+	if (dest === 'image') return 'image'
+	if (dest) return 'fetch'
+	if (mode === 'navigate') {
+		if (body) return 'form'
+		return hasReferer ? 'link' : 'navigate'
+	}
+	return 'fetch'
+}
+
+function reorderByNameOrder(headers: Record<string, string>, order: string[]): Record<string, string> {
+	const lower = new Map<string, string[]>()
+	for (const k of Object.keys(headers)) {
+		const lk = k.toLowerCase()
+		const list = lower.get(lk) || []
+		list.push(k)
+		lower.set(lk, list)
+	}
+	const out: Record<string, string> = {}
+	const used = new Set<string>()
+	for (const name of order) {
+		const list = lower.get(name.toLowerCase())
+		if (!list) continue
+		while (list.length) {
+			const k = list.shift()!
+			if (used.has(k)) continue
+			used.add(k)
+			out[k] = headers[k]
+			break
+		}
+	}
+	for (const [k, v] of Object.entries(headers)) if (!used.has(k)) out[k] = v
+	return out
+}
+
+function resolveShape(profile: Profile | null | undefined, input: ShapeSelectInput): HeaderShape | null {
+	if (!profile) return null
+	const kindShape = profile.shapes?.[input.kind]
+	if (input.afterForm && profile.shapes?.afterFormRedirect) return profile.shapes.afterFormRedirect
+	if (
+		(input.kind === 'navigate' || input.kind === 'link') &&
+		input.redirected &&
+		profile.redirectHeaderOrder?.length
+	) {
+		return {
+			headers: reorderByNameOrder(
+				(kindShape || { headers: profile.headers || {} }).headers,
+				profile.redirectHeaderOrder
+			)
+		}
+	}
+	if (kindShape) return kindShape
+	if (profile.headers) return { headers: profile.headers }
+	return null
+}
+
 // Merge caller headers into the profile's header block. Profile headers keep their declared
 // order; overriding an existing name updates its value in place. Names the profile does not
 // define append in caller order, except Cookie, which Chrome emits just before `priority`.
-function mergeProfileHeaders(userHeaders: HeaderMap | null | undefined, profile?: Profile | null): HeaderMap {
-	const defaults = (profile && profile.headers) || {}
+// Placeholder entries (empty value) are emitted only when the caller/jar/body supplies a value.
+function mergeProfileHeaders(
+	userHeaders: HeaderMap | null | undefined,
+	profile?: Profile | null,
+	shapeInput?: ShapeSelectInput
+): HeaderMap {
+	const shape = shapeInput ? resolveShape(profile, shapeInput) : null
+	const defaults = shape ? shape.headers : (profile && profile.headers) || {}
 	const fixed = fixedHeadersFor(profile)
 	const out: HeaderMap = {}
 	const index = new Map<string, string>()
+	const filled = new Set<string>()
 	for (const [k, v] of Object.entries<HeaderValue>(defaults)) {
+		const lk = k.toLowerCase()
+		// Host is framed by the builder; Connection is connection-specific (and illegal in h2).
+		if (lk === 'host' || lk === 'connection') continue
 		out[k] = v
-		index.set(k.toLowerCase(), k)
+		index.set(lk, k)
+		if (v !== '') filled.add(lk)
 	}
 	for (const [k, v] of Object.entries<HeaderValue>(userHeaders || {})) {
 		const lk = k.toLowerCase()
 		if (lk === 'host') continue
 		const existing = index.get(lk)
 		if (existing != null) {
-			if (fixed.has(lk) && String(v) !== String(out[existing])) {
+			const old = String(out[existing])
+			if (fixed.has(lk) && String(v) !== old) {
 				throw new HellojsError(
 					`header "${k}" is fixed by profile ${(profile && profile.name) || 'unknown'}: ${JSON.stringify(out[existing])}`,
 					'EHEADERFIXED'
 				)
 			}
 			out[existing] = v
+			filled.add(lk)
 			continue
 		}
 		const priorityKey = index.get('priority')
@@ -70,6 +182,11 @@ function mergeProfileHeaders(userHeaders: HeaderMap | null | undefined, profile?
 			out[k] = v
 		}
 		index.set(lk, k)
+		filled.add(lk)
+	}
+	// Drop unfilled placeholders (kept only when the caller/jar supplied a value).
+	for (const [k, v] of Object.entries(out)) {
+		if (v === '' && Object.prototype.hasOwnProperty.call(defaults, k) && !filled.has(k.toLowerCase())) delete out[k]
 	}
 	return out
 }
@@ -84,9 +201,21 @@ export interface H2HeaderInput {
 	path: string
 	userHeaders?: HeaderMap | null
 	profile?: Profile | null
+	kind?: RequestKind
+	redirected?: boolean
+	afterForm?: boolean
 }
 
-function buildH2Headers({ method, host, path, userHeaders, profile }: H2HeaderInput): HeaderMap {
+function buildH2Headers({
+	method,
+	host,
+	path,
+	userHeaders,
+	profile,
+	kind,
+	redirected,
+	afterForm
+}: H2HeaderInput): HeaderMap {
 	const order = pseudoOrderFromProfile(profile)
 	// A caller-supplied Host header overrides :authority and is NEVER emitted as a regular h2
 	// header — Chrome carries the origin only in :authority, so a stray `host` header is a tell.
@@ -108,7 +237,8 @@ function buildH2Headers({ method, host, path, userHeaders, profile }: H2HeaderIn
 		if (h[k] == null) h[k] = v
 	}
 	const FORBIDDEN_H2 = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection'])
-	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile))) {
+	const shapeInput = kind ? { kind, redirected, afterForm } : undefined
+	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile, shapeInput))) {
 		const lk = k.toLowerCase()
 		if (FORBIDDEN_H2.has(lk)) continue
 		h[lk] = v
@@ -123,9 +253,12 @@ export interface H1HeaderInput {
 	host: string
 	userHeaders?: HeaderMap | null
 	profile?: Profile | null
+	kind?: RequestKind
+	redirected?: boolean
+	afterForm?: boolean
 }
 
-function buildH1Headers({ host, userHeaders, profile }: H1HeaderInput): string {
+function buildH1Headers({ host, userHeaders, profile, kind, redirected, afterForm }: H1HeaderInput): string {
 	let hostOverride: HeaderValue
 	if (userHeaders)
 		for (const [k, v] of Object.entries<HeaderValue>(userHeaders)) {
@@ -136,7 +269,8 @@ function buildH1Headers({ host, userHeaders, profile }: H1HeaderInput): string {
 		}
 	const hostValue = hostOverride ?? host
 	const lines = [`Host: ${hostValue}`]
-	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile))) {
+	const shapeInput = kind ? { kind, redirected, afterForm } : undefined
+	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile, shapeInput))) {
 		lines.push(`${k}: ${v}`)
 	}
 	return lines.join('\r\n')
@@ -196,4 +330,8 @@ export function assertProxyConnectHeaders(
 	}
 }
 
-export { buildH2Headers, buildH1Headers, mergeProfileHeaders }
+export { buildH2Headers, buildH1Headers, mergeProfileHeaders, resolveRequestKind, selectShape }
+
+function selectShape(profile: Profile | null | undefined, input: ShapeSelectInput): HeaderShape | null {
+	return resolveShape(profile, input)
+}

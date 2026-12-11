@@ -7,25 +7,26 @@ import { buildH1Headers, buildH2Headers, mergeProfileHeaders } from '../../lib/h
 import chrome from '../../lib/profiles/chrome147-mac.ts'
 
 const PROFILE_HEADERS: Record<string, string> = chrome.headers
-const PROFILE_ORDER = Object.keys(PROFILE_HEADERS)
+const PROFILE_ORDER = Object.keys(PROFILE_HEADERS).filter((k) => PROFILE_HEADERS[k] !== '')
 
 it('h2: profile headers are injected in profile order after pseudo-headers', () => {
 	const h = buildH2Headers({ method: 'GET', host: 'example.com', path: '/', userHeaders: {}, profile: chrome })
 	const keys = Object.keys(h)
 	expect(keys.slice(0, 4)).toStrictEqual([':method', ':authority', ':scheme', ':path'])
-	expect(keys.slice(4)).toStrictEqual(PROFILE_ORDER)
-	expect(h['user-agent']).toBe(PROFILE_HEADERS['user-agent'])
+	// placeholders (empty values) are omitted until filled
+	expect(keys.slice(4)).toStrictEqual(PROFILE_ORDER.map((k) => k.toLowerCase()))
+	expect(h['user-agent']).toBe(PROFILE_HEADERS['User-Agent'])
 	expect(h['sec-ch-ua']).toBe(PROFILE_HEADERS['sec-ch-ua'])
 })
 
 it('h2: caller-only headers append after the profile block', () => {
 	const h = buildH2Headers({
 		method: 'GET', host: 'example.com', path: '/',
-		userHeaders: { 'x-app': 'demo', authorization: 'Bearer t' }, profile: chrome,
+		userHeaders: { 'x-app': 'demo' }, profile: chrome,
 	})
 	const keys = Object.keys(h)
-	expect(keys.slice(4, 4 + PROFILE_ORDER.length)).toStrictEqual(PROFILE_ORDER)
-	expect(keys.slice(4 + PROFILE_ORDER.length)).toStrictEqual(['x-app', 'authorization'])
+	expect(keys.slice(4, 4 + PROFILE_ORDER.length)).toStrictEqual(PROFILE_ORDER.map((k) => k.toLowerCase()))
+	expect(keys.slice(4 + PROFILE_ORDER.length)).toStrictEqual(['x-app'])
 })
 
 it('h2: non-identity headers are overridable in place', () => {
@@ -52,9 +53,9 @@ it('h2: identity headers cannot be replaced', () => {
 it('identity headers may be restated with the profile value', () => {
 	const h = buildH2Headers({
 		method: 'GET', host: 'example.com', path: '/',
-		userHeaders: { 'User-Agent': PROFILE_HEADERS['user-agent'] }, profile: chrome,
+		userHeaders: { 'User-Agent': PROFILE_HEADERS['User-Agent'] }, profile: chrome,
 	})
-	expect(h['user-agent']).toBe(PROFILE_HEADERS['user-agent'])
+	expect(h['user-agent']).toBe(PROFILE_HEADERS['User-Agent'])
 })
 
 it('h1: Host stays first, then the profile block', () => {
