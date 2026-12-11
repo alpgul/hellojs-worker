@@ -7,20 +7,142 @@ import type { Profile } from './types.ts'
 
 const CHROME_147_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36'
 
-// Insertion order is the wire order for HTTP/2 request headers.
-const CHROME_147_HEADERS = Object.freeze({
+const NAV_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7'
+const IMG_ACCEPT = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+const ACCEPT_ENCODING = 'gzip, deflate, br, zstd'
+const ACCEPT_LANGUAGE = 'en-US,en;q=0.9,es;q=0.8'
+const CHROME_147_CH_UA = '"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"'
+
+// Fetch/XHR shape (default). Mixed-case names match Chrome's HTTP/1.1 wire casing;
+// H2/H3 lowercase them. Order/values ported from netweir chrome-156-macos [fetch],
+// adapted to Chrome 147 constants.
+const CHROME_147_FETCH_HEADERS = Object.freeze({
+	'Content-Length': '',
+	'Authorization': '',
 	'sec-ch-ua-platform': '"macOS"',
-	'user-agent': CHROME_147_UA,
-	'sec-ch-ua': '"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"',
+	'User-Agent': CHROME_147_UA,
+	'sec-ch-ua': CHROME_147_CH_UA,
+	'Content-Type': '',
 	'sec-ch-ua-mobile': '?0',
-	'accept': '*/*',
-	'sec-fetch-site': 'same-origin',
-	'sec-fetch-mode': 'cors',
-	'sec-fetch-dest': 'empty',
-	'accept-encoding': 'gzip, deflate, br, zstd',
-	'accept-language': 'en-US,en;q=0.9,es;q=0.8',
+	'Accept': '*/*',
+	'Origin': '',
+	'Sec-Fetch-Site': 'same-origin',
+	'Sec-Fetch-Mode': 'cors',
+	'Sec-Fetch-Dest': 'empty',
+	'Referer': '',
+	'Accept-Encoding': ACCEPT_ENCODING,
+	'Accept-Language': ACCEPT_LANGUAGE,
+	'Cookie': '',
 	'priority': 'u=1, i',
 })
+
+// Navigate/link: order matches test/fixtures/chrome147-peet.json (a link capture;
+// Referer is a position marker filled by the caller). Values are Chrome 147.
+const CHROME_147_NAVIGATE_HEADERS = Object.freeze({
+	'Authorization': '',
+	'sec-ch-ua': CHROME_147_CH_UA,
+	'sec-ch-ua-mobile': '?0',
+	'sec-ch-ua-platform': '"macOS"',
+	'Upgrade-Insecure-Requests': '1',
+	'User-Agent': CHROME_147_UA,
+	'Accept': NAV_ACCEPT,
+	'Sec-Fetch-Site': 'none',
+	'Sec-Fetch-Mode': 'navigate',
+	'Sec-Fetch-User': '?1',
+	'Sec-Fetch-Dest': 'document',
+	'Referer': '',
+	'Accept-Encoding': ACCEPT_ENCODING,
+	'Accept-Language': ACCEPT_LANGUAGE,
+	'Cookie': '',
+	'priority': 'u=0, i',
+})
+
+const CHROME_147_LINK_HEADERS = Object.freeze({
+	...CHROME_147_NAVIGATE_HEADERS,
+	'Sec-Fetch-Site': 'same-origin',
+})
+
+// Form submission (document navigation with body). Ported from netweir chrome-156-macos [form].
+const CHROME_147_FORM_HEADERS = Object.freeze({
+	'Content-Length': '',
+	'Cache-Control': 'max-age=0',
+	'Authorization': '',
+	'sec-ch-ua': CHROME_147_CH_UA,
+	'sec-ch-ua-mobile': '?0',
+	'sec-ch-ua-platform': '"macOS"',
+	'Upgrade-Insecure-Requests': '1',
+	'Content-Type': '',
+	'User-Agent': CHROME_147_UA,
+	'Origin': '',
+	'Accept': NAV_ACCEPT,
+	'Sec-Fetch-Site': 'same-origin',
+	'Sec-Fetch-Mode': 'navigate',
+	'Sec-Fetch-User': '?1',
+	'Sec-Fetch-Dest': 'document',
+	'Referer': '',
+	'Accept-Encoding': ACCEPT_ENCODING,
+	'Accept-Language': ACCEPT_LANGUAGE,
+	'Cookie': '',
+	'priority': 'u=0, i',
+})
+
+// Image load. Ported from netweir chrome-156-macos [image].
+const CHROME_147_IMAGE_HEADERS = Object.freeze({
+	'Authorization': '',
+	'sec-ch-ua-platform': '"macOS"',
+	'User-Agent': CHROME_147_UA,
+	'sec-ch-ua': CHROME_147_CH_UA,
+	'sec-ch-ua-mobile': '?0',
+	'Accept': IMG_ACCEPT,
+	'Sec-Fetch-Site': 'same-origin',
+	'Sec-Fetch-Mode': 'no-cors',
+	'Sec-Fetch-Dest': 'image',
+	'Referer': '',
+	'Accept-Encoding': ACCEPT_ENCODING,
+	'Accept-Language': ACCEPT_LANGUAGE,
+	'Cookie': '',
+	'priority': 'u=2, i',
+})
+
+// GET after a form submission answered with a redirect. Ported from netweir [after_form_redirect].
+const CHROME_147_AFTER_FORM_REDIRECT_HEADERS = Object.freeze({
+	'Cache-Control': 'max-age=0',
+	'Authorization': '',
+	'Upgrade-Insecure-Requests': '1',
+	'User-Agent': CHROME_147_UA,
+	'Accept': NAV_ACCEPT,
+	'Sec-Fetch-Site': 'same-origin',
+	'Sec-Fetch-Mode': 'navigate',
+	'Sec-Fetch-User': '?1',
+	'Sec-Fetch-Dest': 'document',
+	'sec-ch-ua': CHROME_147_CH_UA,
+	'sec-ch-ua-mobile': '?0',
+	'sec-ch-ua-platform': '"macOS"',
+	'Referer': '',
+	'Accept-Encoding': ACCEPT_ENCODING,
+	'Accept-Language': ACCEPT_LANGUAGE,
+	'Cookie': '',
+	'priority': 'u=0, i',
+})
+
+// After a redirect Chrome moves client hints after Sec-Fetch-Dest (netweir redirect_header_order).
+const CHROME_147_REDIRECT_HEADER_ORDER = Object.freeze([
+	'Authorization',
+	'Upgrade-Insecure-Requests',
+	'User-Agent',
+	'Accept',
+	'Sec-Fetch-Site',
+	'Sec-Fetch-Mode',
+	'Sec-Fetch-User',
+	'Sec-Fetch-Dest',
+	'sec-ch-ua',
+	'sec-ch-ua-mobile',
+	'sec-ch-ua-platform',
+	'Referer',
+	'Accept-Encoding',
+	'Accept-Language',
+	'Cookie',
+])
 
 const profile = {
 	name: 'chrome147-mac',
@@ -98,7 +220,17 @@ const profile = {
 		pseudoHeaderOrder: [':method', ':authority', ':scheme', ':path'],
 	},
 
-	headers: CHROME_147_HEADERS,
+	// Back-compat single set: fetch/XHR.
+	headers: CHROME_147_FETCH_HEADERS,
+	shapes: {
+		navigate: { headers: CHROME_147_NAVIGATE_HEADERS },
+		link: { headers: CHROME_147_LINK_HEADERS },
+		form: { headers: CHROME_147_FORM_HEADERS },
+		fetch: { headers: CHROME_147_FETCH_HEADERS },
+		image: { headers: CHROME_147_IMAGE_HEADERS },
+		afterFormRedirect: { headers: CHROME_147_AFTER_FORM_REDIRECT_HEADERS },
+	},
+	redirectHeaderOrder: [...CHROME_147_REDIRECT_HEADER_ORDER],
 	// Identity headers: callers may not replace these, mirroring a browser.
 	fixedHeaders: ['user-agent', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform'],
 	userAgent: CHROME_147_UA,

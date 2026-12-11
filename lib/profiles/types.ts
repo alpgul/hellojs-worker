@@ -71,13 +71,25 @@ export interface ExpectedFingerprint {
 	peetprint?: string
 }
 
+export type RequestKind = 'navigate' | 'link' | 'form' | 'fetch' | 'image'
+
+export interface HeaderShape {
+	/** Ordered header entries. '' is a per-request position marker. */
+	headers: Record<string, string>
+}
+
 export interface Profile {
 	name: string
 	source?: string
 	expected?: ExpectedFingerprint
 	tls: TlsProfile
 	http2: Http2Profile
+	/** Single-set fallback used when no per-kind shape applies. */
 	headers?: Record<string, string>
+	/** Per-scenario header sets (insertion order = wire order). */
+	shapes?: Partial<Record<RequestKind | 'afterFormRedirect', HeaderShape>>
+	/** Header name order for navigate/link after a followed redirect. */
+	redirectHeaderOrder?: string[]
 	fixedHeaders?: string[]
 	userAgent?: string
 }

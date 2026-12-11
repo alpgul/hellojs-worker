@@ -32,7 +32,13 @@ import { Jar } from './cookies.ts'
 import { resolveHost } from './dns-cache.ts'
 import { HellojsError, wrap as wrapError } from './errors.ts'
 import { udpAvailable } from './h3/udp.ts'
-import { assertProxyConnectHeaders, buildH2Headers, buildH1Headers, mergeProfileHeaders } from './headers.ts'
+import {
+	assertProxyConnectHeaders,
+	buildH2Headers,
+	buildH1Headers,
+	mergeProfileHeaders,
+	resolveRequestKind
+} from './headers.ts'
 import { observability, nextRequestId } from './observability.ts'
 import * as pool from './pool.ts'
 import * as profileRegistry from './profiles/index.ts'
@@ -50,7 +56,7 @@ import type { ErrorCode } from './errors.ts'
 import type { H2Session, H2Stream } from './h2/session.ts'
 import type { H3StreamHandlers } from './h3/h3.ts'
 import type { HeaderMap } from './headers.ts'
-import type { Profile } from './profiles/types.ts'
+import type { Profile, RequestKind } from './profiles/types.ts'
 import type { Readable } from 'node:stream'
 
 // RFC 6265-compliant cookie jar lives in lib/cookies.ts.
@@ -125,6 +131,8 @@ export interface RequestOptions {
 	retry?: RetryPolicy
 	/** Profile name, or an inline profile object. */
 	profile?: string | Profile
+	/** Request shape to select a profile header set. Inferred from Sec-Fetch-* when omitted. */
+	kind?: RequestKind
 }
 
 /**
@@ -137,6 +145,12 @@ type NormalizedRequestOptions = Omit<RequestOptions, 'headers'> & {
 	_reqId?: number
 	_redirected?: boolean
 	_redirectCount?: number
+	/** Internal: resolved request kind for this hop. */
+	_kind?: RequestKind
+	/** Internal: this hop is the GET after a form redirect. */
+	_afterForm?: boolean
+	/** Internal: caller explicitly set kind; redirect downgrades may override it. */
+	_kindExplicit?: boolean
 	/** Internal: the caller left `proxy` undefined, so this request may use/replace the pool. */
 	_autoProxy?: boolean
 	/** Internal: generation of the auto-selected pool slot, for stale-outcome protection. */
@@ -203,6 +217,8 @@ interface RequestContext {
 	userHeaders: HeaderMap
 	opts: NormalizedRequestOptions
 	profileObj: Profile | null
+	kind: RequestKind
+	afterForm: boolean
 	/** h1 sockets are registered only after a reusable response, so the key travels with the request. */
 	h1PoolKey: string | null
 	/** h2/h3 register a per-stream cancel so abort never kills a pooled sibling stream. */
@@ -446,6 +462,19 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 	const method = (opts.method || 'GET').toUpperCase()
 	const host = url.hostname
 	const port = url.port ? Number.parseInt(url.port, 10) : 443
+	if (opts.kind != null && !['navigate', 'link', 'form', 'fetch', 'image'].includes(opts.kind)) {
+		throw new HellojsError(`unknown kind ${JSON.stringify(opts.kind)}`, 'EBADOPTS')
+	}
+	const requestKind =
+		opts._kind ??
+		resolveRequestKind({
+			explicitKind: opts.kind ?? null,
+			method,
+			hasBody: opts.body != null,
+			headers: opts.headers
+		})
+	opts._kind = requestKind
+	if (opts.kind) opts._kindExplicit = true
 	const _reqId = opts._reqId || (opts._reqId = nextRequestId())
 	const _t0 = Date.now()
 	observability.safeEmit('request:start', {
@@ -711,6 +740,8 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 		userHeaders,
 		opts,
 		profileObj,
+		kind: requestKind,
+		afterForm: opts._afterForm === true,
 		h1PoolKey,
 		registerCancel: (cancel) => {
 			cancelRequest = cancel
@@ -754,9 +785,13 @@ async function performRequest(opts: NormalizedRequestOptions): Promise<Response>
 
 function performH3(
 	conn: Connection,
-	{ method, url, host, body, userHeaders, opts, profileObj, registerCancel, release }: RequestContext
+	{ method, url, host, body, userHeaders, opts, profileObj, kind, afterForm, registerCancel, release }: RequestContext
 ): Promise<Response> {
-	const headers = mergeProfileHeaders(userHeaders, profileObj)
+	const headers = mergeProfileHeaders(userHeaders, profileObj, {
+		kind,
+		redirected: opts._redirected === true,
+		afterForm
+	})
 	const path = url.pathname + url.search
 	const reqId = opts._reqId
 	const reqT0 = Date.now()
@@ -915,7 +950,7 @@ function performH3(
 
 function performH2(
 	conn: Connection,
-	{ method, url, host, body, userHeaders, opts, profileObj, registerCancel, release }: RequestContext
+	{ method, url, host, body, userHeaders, opts, profileObj, kind, afterForm, registerCancel, release }: RequestContext
 ): Promise<Response> {
 	return new Promise((resolve, reject) => {
 		// prepareBody() is async and connect() may resolve with an already-fatal socket. h2 has
@@ -936,7 +971,10 @@ function performH2(
 			host,
 			path: url.pathname + url.search,
 			userHeaders,
-			profile: profileObj
+			profile: profileObj,
+			kind,
+			redirected: opts._redirected === true,
+			afterForm
 		})
 		const streamingBody = isReadable(body) ? body : null
 		// A non-stream body is the only thing that can go into a DATA frame directly.
@@ -1140,7 +1178,7 @@ const CRLFCRLF = Buffer.from('\r\n\r\n')
 // The only mode that legitimately waits for 'end' is a connection-close-delimited body.
 function performH1(
 	conn: Connection,
-	{ method, url, host, body, userHeaders, opts, profileObj, h1PoolKey }: RequestContext
+	{ method, url, host, body, userHeaders, opts, profileObj, kind, afterForm, h1PoolKey }: RequestContext
 ): Promise<Response> {
 	const transport = conn.h2Transport! // misnomer: this is the raw TLS Duplex
 	// A fatal TLS error can land after connect() resolved but before this request installed
@@ -1159,7 +1197,14 @@ function performH1(
 		return Promise.reject(err)
 	}
 	const requestLine = `${method} ${url.pathname + url.search} HTTP/1.1\r\n`
-	const headerBlock = buildH1Headers({ host, userHeaders, profile: profileObj })
+	const headerBlock = buildH1Headers({
+		host,
+		userHeaders,
+		profile: profileObj,
+		kind,
+		redirected: opts._redirected === true,
+		afterForm
+	})
 	const head = Buffer.from(requestLine + headerBlock + '\r\n\r\n', 'utf8')
 	const h1T0 = Date.now()
 	transport.write(head)
@@ -1701,11 +1746,19 @@ function handleResponse({ status, statusText, headers, raw, opts, resolve, rejec
 		const method = (opts.method || 'GET').toUpperCase()
 		// RFC 9110 §15.4: 303 → GET. Browsers also downgrade a POST to GET on 301/302.
 		// 307/308 preserve method and body. On downgrade, drop the body and its framing headers
-		// so the redirected GET is bodyless.
+		// so the redirected GET is bodyless. A downgraded form becomes a navigation using the
+		// after-form shape; 307/308 keeps the original form shape.
 		if (status === 303 || ((status === 301 || status === 302) && method === 'POST')) {
 			newOpts.method = 'GET'
 			delete newOpts.body
 			newOpts = withoutHeaders(newOpts, ['content-type', 'content-length', 'transfer-encoding'])
+			if (opts._kind === 'form') {
+				newOpts._kind = 'navigate'
+				newOpts._afterForm = true
+				if (opts._kindExplicit) newOpts.kind = 'navigate'
+			}
+		} else if ((status === 307 || status === 308) && opts._kind === 'form') {
+			newOpts._kind = 'form'
 		}
 		// Never carry credentials across an origin boundary (scheme://host:port). Mirrors browser /
 		// request-library behavior, and matters more here since verifyTLS is off by default.

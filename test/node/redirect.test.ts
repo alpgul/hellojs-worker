@@ -134,3 +134,100 @@ it('303 downgrades POST to a bodyless GET', async () => {
 		s.server.close()
 	}
 }, 10_000)
+
+it('a form POST redirected with 303 switches to the after-form shape and keeps it', async () => {
+	const landed: Seen = {}
+	const s = await startServer((stream, h) => {
+		if (h[':path'] === '/submit') {
+			stream.respond({ ':status': 303, location: '/step' })
+			stream.end()
+		} else if (h[':path'] === '/step') {
+			stream.respond({ ':status': 302, location: '/done' })
+			stream.end()
+		} else {
+			landed.headers = h
+			stream.respond({ ':status': 200 })
+			stream.end('done')
+		}
+	})
+	try {
+		await request(`https://127.0.0.1:${s.port}/submit`, {
+			method: 'POST',
+			body: 'a=1',
+			kind: 'form',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			profile: 'chrome147-mac',
+			verifyTLS: false
+		})
+		expect(landed.headers?.[':method'], 'after-form hop must be a GET').toBe('GET')
+		expect(landed.headers?.['cache-control'], 'after-form shape is sticky across a second hop').toBe('max-age=0')
+		expect(landed.headers?.['sec-fetch-user']).toBe('?1')
+		expect(landed.headers?.['content-type'], 'downgrade drops body framing').toBeUndefined()
+	} finally {
+		s.server.close()
+	}
+}, 10_000)
+
+it('a form POST redirected with 307 keeps the form shape', async () => {
+	const landed: Seen = {}
+	const s = await startServer((stream, h, body) => {
+		if (h[':path'] === '/submit') {
+			stream.respond({ ':status': 307, location: '/again' })
+			stream.end()
+		} else {
+			landed.headers = h
+			landed.body = body
+			stream.respond({ ':status': 200 })
+			stream.end('ok')
+		}
+	})
+	try {
+		await request(`https://127.0.0.1:${s.port}/submit`, {
+			method: 'POST',
+			body: 'a=1',
+			kind: 'form',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			profile: 'chrome147-mac',
+			verifyTLS: false
+		})
+		expect(landed.headers?.[':method'], '307 preserves the method').toBe('POST')
+		expect(landed.headers?.['content-type']).toBe('application/x-www-form-urlencoded')
+		expect(landed.headers?.['cache-control'], 'form shape keeps Cache-Control').toBe('max-age=0')
+		expect(landed.body).toBe('a=1')
+	} finally {
+		s.server.close()
+	}
+}, 10_000)
+
+it('a followed navigation switches to the redirect header order', async () => {
+	const landed: Seen = {}
+	const s = await startServer((stream, h) => {
+		if (h[':path'] === '/start') {
+			stream.respond({ ':status': 302, location: '/next' })
+			stream.end()
+		} else {
+			landed.headers = h
+			stream.respond({ ':status': 200 })
+			stream.end('ok')
+		}
+	})
+	try {
+		await request(`https://127.0.0.1:${s.port}/start`, {
+			kind: 'navigate',
+			profile: 'chrome147-mac',
+			verifyTLS: false
+		})
+		const names = Object.keys(landed.headers ?? {})
+		// Before a redirect the client hints precede Sec-Fetch-*; in the redirect order they follow.
+		expect(names.indexOf('sec-fetch-dest'), JSON.stringify(names)).toBeLessThan(names.indexOf('sec-ch-ua'))
+		expect(names.indexOf('upgrade-insecure-requests')).toBeLessThan(names.indexOf('user-agent'))
+	} finally {
+		s.server.close()
+	}
+}, 10_000)
+
+it('an unknown kind is rejected before a socket opens', async () => {
+	await expect(request('https://127.0.0.1:1/', { kind: 'bogus' as never })).rejects.toMatchObject({
+		code: 'EBADOPTS'
+	})
+})

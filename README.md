@@ -211,13 +211,37 @@ validation, `:authority`/`Host`, cookies and the pool origin; only the dial targ
 ### Headers and profiles
 
 Every request carries the resolved profile's header set automatically, in the profile's
-order (`sec-ch-ua*`, `user-agent`, `accept`, `sec-fetch-*`, …). Your `headers` entries
-override non-identity values without moving them; new names append after the profile
-block. Identity headers are fixed by the profile — `user-agent` and the `sec-ch-ua*`
+order. Profiles can define per-scenario shapes (`navigate`, `link`, `form`, `fetch`,
+`image`, `afterFormRedirect`) so a navigation, image load, or form POST uses the same
+header order and casing as the real browser.
+
+`kind` selects the shape explicitly. When omitted, hellojs infers it from the caller's
+`Sec-Fetch-Dest` / `Sec-Fetch-Mode` and method/body:
+
+| caller signal                                        | has body | shape                                           |
+| ---------------------------------------------------- | -------- | ----------------------------------------------- |
+| `sec-fetch-dest: document` / `iframe` / `frame`      | no       | `link` when a `Referer` is set, else `navigate` |
+| `sec-fetch-dest: document` / `iframe` / `frame`      | yes      | `form`                                          |
+| `sec-fetch-dest: image`                              | —        | `image`                                         |
+| other `Sec-Fetch-Dest` value                         | —        | `fetch`                                         |
+| no `Sec-Fetch-Dest`, only `sec-fetch-mode: navigate` | no / yes | `link`/`navigate` / `form`                      |
+| no signal                                            | —        | `fetch`                                         |
+
+With no signal it defaults to `fetch`, so existing callers keep the previous behavior.
+A body-carrying method (`POST`, `PUT`, `PATCH`, `DELETE`) counts as a body, so a
+bodyless POST navigation still gets the `form` shape.
+
+Your `headers` entries override non-identity values without moving them; new names
+append after the profile block. Empty shape slots (for `Cookie`, `Content-Length`,
+`Content-Type`, `Origin`, `Referer`, `Authorization`) are filled in place when a value
+exists. Identity headers are fixed by the profile — `user-agent` and the `sec-ch-ua*`
 client hints for Chrome profiles, `user-agent` alone for `firefox147` — and a
 conflicting value is rejected with `EHEADERFIXED`. Custom profiles can extend the fixed
-set with a `fixedHeaders` array of lowercase names. Cookie-jar `Cookie` is inserted just
-before `priority`, matching the browser header order.
+set with a `fixedHeaders` array of lowercase names.
+
+Redirects are automatic: navigate/link redirects use the profile's redirect header
+order, and a form redirected with 301/302/303 switches to the `afterFormRedirect`
+shape for the rest of that navigation chain.
 
 ---
 
