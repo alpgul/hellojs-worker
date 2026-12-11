@@ -159,6 +159,108 @@ it('afterFormRedirect is selected when afterForm is true', () => {
 	expect(keys.indexOf('Upgrade-Insecure-Requests')).toBeLessThan(keys.indexOf('User-Agent'))
 })
 
+it('derives sec-fetch-site from caller origin for cors requests', () => {
+	// Same origin (scheme, host and effective port all match).
+	const sameOrigin = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com:443/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { Origin: 'https://api.example.com', 'Sec-Fetch-Mode': 'cors' }
+	})
+	expect(sameOrigin['sec-fetch-site']).toBe('same-origin')
+
+	// Sibling subdomains share the base domain.
+	const sameSite = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { Origin: 'https://app.example.com', 'Sec-Fetch-Mode': 'cors' }
+	})
+	expect(sameSite['sec-fetch-site']).toBe('same-site')
+
+	// A different base domain is cross-site.
+	const crossSite = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { Origin: 'https://app.other.com', 'Sec-Fetch-Mode': 'cors' }
+	})
+	expect(crossSite['sec-fetch-site']).toBe('cross-site')
+
+	// Same host and port but a different scheme is a different site.
+	const otherScheme = buildH2Headers({
+		method: 'GET',
+		host: 'example.com',
+		path: '/',
+		url: new URL('https://example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { Origin: 'http://example.com', 'Sec-Fetch-Mode': 'cors' }
+	})
+	expect(otherScheme['sec-fetch-site']).toBe('cross-site')
+})
+
+it('keeps a caller-supplied sec-fetch-site and defaults to same-origin without origin', () => {
+	const explicit = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: {
+			Origin: 'https://app.other.com',
+			'Sec-Fetch-Mode': 'cors',
+			'Sec-Fetch-Site': 'same-site'
+		}
+	})
+	expect(explicit['sec-fetch-site']).toBe('same-site')
+
+	const noOrigin = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { 'Sec-Fetch-Mode': 'cors' }
+	})
+	expect(noOrigin['sec-fetch-site']).toBe('same-origin')
+})
+
+it('only derives sec-fetch-site for cors mode', () => {
+	const h = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { Origin: 'https://app.other.com', 'Sec-Fetch-Mode': 'navigate' }
+	})
+	expect(h['sec-fetch-site']).toBe('same-origin')
+})
+
+it('h1 derives sec-fetch-site with the shape capitalization', () => {
+	const block = buildH1Headers({
+		host: 'api.example.com',
+		url: new URL('https://api.example.com/'),
+		profile: chrome,
+		kind: 'fetch',
+		userHeaders: { Origin: 'https://app.other.com', 'Sec-Fetch-Mode': 'cors' }
+	})
+	expect(block.split('\r\n')).toContain('Sec-Fetch-Site: cross-site')
+})
+
 it('a profile with only headers falls back to that set for every kind', () => {
 	const h = buildH2Headers({
 		method: 'GET',
