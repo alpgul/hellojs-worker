@@ -17,6 +17,7 @@ describe('validatePayload', () => {
 		expect(p.body).toBeNull()
 		expect(p.bodyType).toBe('none')
 		expect(p.profile).toBe('chrome147-mac')
+		expect(p.kind).toBeNull()
 		expect(p.keepalive).toBe(true)
 		expect(p.redirect).toBe('follow')
 		expect(p.verifyTLS).toBe(true)
@@ -74,6 +75,14 @@ describe('validatePayload', () => {
 
 	it('rejects oversized timeout', () => {
 		expect(() => validatePayload({ url: 'https://example.com/', timeoutMs: 999999 })).toThrow(StudioValidationError)
+	})
+
+	it('accepts a known header kind and ignores an unknown one', () => {
+		for (const kind of ['navigate', 'link', 'form', 'fetch', 'image']) {
+			expect(validatePayload({ url: 'https://example.com/', kind }).kind).toBe(kind)
+		}
+		expect(validatePayload({ url: 'https://example.com/', kind: 'bogus' }).kind).toBeNull()
+		expect(validatePayload({ url: 'https://example.com/', kind: '' }).kind).toBeNull()
 	})
 })
 
@@ -138,6 +147,19 @@ describe('buildRequestOptions', () => {
 		const { options, effective } = buildRequestOptions(p)
 		expect(options.resolve).toEqual({ ip: '93.184.216.34' })
 		expect(effective.resolve).toEqual({ ip: '93.184.216.34', source: 'manual' })
+	})
+
+	it('passes kind through to options and the effective request', () => {
+		const p = validatePayload({ ...base, kind: 'form' })
+		const { options, effective } = buildRequestOptions(p)
+		expect(options.kind).toBe('form')
+		expect(effective.kind).toBe('form')
+	})
+
+	it('omits kind when the shape is left to inference', () => {
+		const { options, effective } = buildRequestOptions(validatePayload(base))
+		expect(options.kind).toBeUndefined()
+		expect(effective.kind).toBeNull()
 	})
 
 	it('ignores an empty resolve and a resolve with a bad port', () => {
