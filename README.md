@@ -243,6 +243,13 @@ Redirects are automatic: navigate/link redirects use the profile's redirect head
 order, and a form redirected with 301/302/303 switches to the `afterFormRedirect`
 shape for the rest of that navigation chain.
 
+For a CORS request (`Sec-Fetch-Mode: cors`), `Sec-Fetch-Site` is derived from the
+`Origin` header and the request URL: an exact origin match is `same-origin`, the same
+scheme and base domain is `same-site`, anything else is `cross-site`. Without an
+`Origin` it is `same-origin`. An explicit `Sec-Fetch-Site` always wins. The base
+domain is the last two labels, so multi-part public suffixes such as `.co.uk` are not
+special-cased.
+
 ---
 
 ## Method shortcuts and defaults

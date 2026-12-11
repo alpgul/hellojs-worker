@@ -226,6 +226,32 @@ it('a followed navigation switches to the redirect header order', async () => {
 	}
 }, 10_000)
 
+it('derives sec-fetch-site per hop from the caller Origin', async () => {
+	const first: Seen = {}
+	const second: Seen = {}
+	const target = await startServer((stream, h) => {
+		second.headers = h
+		stream.respond({ ':status': 200 })
+		stream.end('ok')
+	})
+	const origin = await startServer((stream, h) => {
+		first.headers = h
+		stream.respond({ ':status': 302, location: `https://127.0.0.1:${target.port}/next` })
+		stream.end()
+	})
+	try {
+		await request(`https://127.0.0.1:${origin.port}/start`, {
+			headers: { origin: `https://127.0.0.1:${origin.port}`, 'sec-fetch-mode': 'cors' },
+			verifyTLS: false
+		})
+		expect(first.headers?.['sec-fetch-site'], 'the first hop is exactly the Origin').toBe('same-origin')
+		expect(second.headers?.['sec-fetch-site'], 'same host, different port is same-site').toBe('same-site')
+	} finally {
+		origin.server.close()
+		target.server.close()
+	}
+}, 10_000)
+
 it('an unknown kind is rejected before a socket opens', async () => {
 	await expect(request('https://127.0.0.1:1/', { kind: 'bogus' as never })).rejects.toMatchObject({
 		code: 'EBADOPTS'

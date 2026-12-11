@@ -787,11 +787,16 @@ function performH3(
 	conn: Connection,
 	{ method, url, host, body, userHeaders, opts, profileObj, kind, afterForm, registerCancel, release }: RequestContext
 ): Promise<Response> {
-	const headers = mergeProfileHeaders(userHeaders, profileObj, {
-		kind,
-		redirected: opts._redirected === true,
-		afterForm
-	})
+	const headers = mergeProfileHeaders(
+		userHeaders,
+		profileObj,
+		{
+			kind,
+			redirected: opts._redirected === true,
+			afterForm
+		},
+		url
+	)
 	const path = url.pathname + url.search
 	const reqId = opts._reqId
 	const reqT0 = Date.now()
@@ -970,6 +975,7 @@ function performH2(
 			method,
 			host,
 			path: url.pathname + url.search,
+			url,
 			userHeaders,
 			profile: profileObj,
 			kind,
@@ -1199,6 +1205,7 @@ function performH1(
 	const requestLine = `${method} ${url.pathname + url.search} HTTP/1.1\r\n`
 	const headerBlock = buildH1Headers({
 		host,
+		url,
 		userHeaders,
 		profile: profileObj,
 		kind,

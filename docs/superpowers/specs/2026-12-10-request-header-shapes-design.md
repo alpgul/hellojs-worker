@@ -36,9 +36,10 @@ kind, plus the order used after a redirect.
 
 ## Non-goals
 
-- Deriving `Origin`, `Referer` or `Sec-Fetch-Site` from the URL (a netweir-style
-  `referer=` option). Callers keep supplying those values; shapes only fix their
-  position and provide defaults where a static value is right.
+- Deriving `Origin` or `Referer` from the URL (a netweir-style `referer=` option).
+  Callers keep supplying those values; shapes only fix their position and provide
+  defaults where a static value is right. `Sec-Fetch-Site` is derived only from a
+  caller-supplied `Origin` (see below), never from `Referer`.
 - Moving `priority` to an HTTP/2-only list. It stays in the shape's headers, so
   HTTP/1.1 keeps sending it as today. Known gap, separate change.
 - Adding `Connection: keep-alive` to HTTP/1.1.
@@ -164,6 +165,25 @@ cannot send without a body (`POST`, `PUT`, `PATCH`, `DELETE`). A bodyless POST w
 `sec-fetch-dest: document` is still a form submission and must get the form shape's
 `Cache-Control`, `Content-Length` and `Content-Type` positions. Header values are
 compared lowercase; arrays use the first value.
+
+### `Sec-Fetch-Site` derivation
+
+When the merged headers have `Sec-Fetch-Mode: cors`, the profile's
+`Sec-Fetch-Site` value is recomputed from the caller's `Origin` and the current
+request URL:
+
+1. A caller-supplied `Sec-Fetch-Site` always wins; no derivation runs.
+2. No/empty `Origin` → `same-origin` (the request is same-origin by construction).
+3. `Origin: null` (opaque) → `cross-site`.
+4. Same scheme, host and effective port → `same-origin`.
+5. Same scheme and same base domain → `same-site`.
+6. Otherwise → `cross-site`.
+
+The base domain is the registrable-domain approximation: drop the subdomain labels
+and keep the last two (`api.example.com` → `example.com`), except for IP literals
+and single-label hosts. This is not a Public Suffix List: multi-part public
+suffixes (`example.co.uk`, `foo.com.tr`) are treated as their last two labels.
+The derivation re-runs for every redirect hop against that hop's URL.
 
 ### Shape selection
 

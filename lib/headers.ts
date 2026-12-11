@@ -135,10 +135,80 @@ function resolveShape(profile: Profile | null | undefined, input: ShapeSelectInp
 // order; overriding an existing name updates its value in place. Names the profile does not
 // define append in caller order, except Cookie, which Chrome emits just before `priority`.
 // Placeholder entries (empty value) are emitted only when the caller/jar/body supplies a value.
+function siteKey(host: string): string {
+	const h = host.toLowerCase().replace(/\.$/, '')
+	// IP literals and single-label hosts are their own site.
+	if (h.startsWith('[') || h.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return h
+	const labels = h.split('.')
+	// Approximate registrable domain: drop the subdomain labels, keep the last two. Without a
+	// public-suffix list this is the usual eTLD+1 for common TLDs.
+	return labels.length <= 2 ? h : labels.slice(-2).join('.')
+}
+
+function effectivePort(url: URL): string {
+	if (url.port) return url.port
+	if (url.protocol === 'https:') return '443'
+	if (url.protocol === 'http:') return '80'
+	return ''
+}
+
+// The browser computes Sec-Fetch-Site for a CORS request by comparing the initiator's Origin
+// with the request URL. Empty Origin (a same-origin request) is `same-origin`; an exact origin
+// match is `same-origin`; a shared scheme + registrable domain is `same-site`; otherwise
+// `cross-site`. A literal `null` Origin is opaque and therefore cross-site.
+function deriveSecFetchSite(originHeader: string, requestUrl: URL | string): string | null {
+	let target: URL
+	try {
+		target = typeof requestUrl === 'string' ? new URL(requestUrl) : requestUrl
+	} catch {
+		return null
+	}
+	const raw = originHeader.trim()
+	if (!raw) return 'same-origin'
+	if (raw.toLowerCase() === 'null') return 'cross-site'
+	let origin: URL
+	try {
+		origin = new URL(raw)
+	} catch {
+		return null
+	}
+	if (origin.protocol !== 'http:' && origin.protocol !== 'https:') return null
+	if (
+		origin.protocol === target.protocol &&
+		origin.hostname.toLowerCase() === target.hostname.toLowerCase() &&
+		effectivePort(origin) === effectivePort(target)
+	) {
+		return 'same-origin'
+	}
+	if (origin.protocol === target.protocol && siteKey(origin.hostname) === siteKey(target.hostname)) {
+		return 'same-site'
+	}
+	return 'cross-site'
+}
+
+function applyDerivedSecFetchSite(
+	out: HeaderMap,
+	userHeaders: HeaderMap | null | undefined,
+	requestUrl?: URL | string | null
+): void {
+	if (!requestUrl) return
+	// An explicit caller value always wins.
+	if (callerHeaderNames(userHeaders).has('sec-fetch-site')) return
+	const modeKey = Object.keys(out).find((k) => k.toLowerCase() === 'sec-fetch-mode')
+	if (!modeKey || String(out[modeKey]).toLowerCase() !== 'cors') return
+	const originKey = Object.keys(out).find((k) => k.toLowerCase() === 'origin')
+	const derived = deriveSecFetchSite(originKey == null ? '' : headerValue(out[originKey]), requestUrl)
+	if (!derived) return
+	const site = Object.keys(out).find((k) => k.toLowerCase() === 'sec-fetch-site')
+	if (site != null) out[site] = derived
+	else out['Sec-Fetch-Site'] = derived
+}
+
 function mergeProfileHeaders(
 	userHeaders: HeaderMap | null | undefined,
 	profile?: Profile | null,
-	shapeInput?: ShapeSelectInput
+	shapeInput?: ShapeSelectInput,
+	requestUrl?: URL | string | null
 ): HeaderMap {
 	const shape = shapeInput ? resolveShape(profile, shapeInput) : null
 	const defaults = shape ? shape.headers : (profile && profile.headers) || {}
@@ -185,6 +255,7 @@ function mergeProfileHeaders(
 		filled.add(lk)
 	}
 	// Drop unfilled placeholders (kept only when the caller/jar supplied a value).
+	applyDerivedSecFetchSite(out, userHeaders, requestUrl)
 	for (const [k, v] of Object.entries(out)) {
 		if (v === '' && Object.prototype.hasOwnProperty.call(defaults, k) && !filled.has(k.toLowerCase())) delete out[k]
 	}
@@ -199,6 +270,8 @@ export interface H2HeaderInput {
 	method: string
 	host: string
 	path: string
+	/** Current request URL; used to derive Sec-Fetch-Site from a caller Origin. */
+	url?: URL | string
 	userHeaders?: HeaderMap | null
 	profile?: Profile | null
 	kind?: RequestKind
@@ -210,6 +283,7 @@ function buildH2Headers({
 	method,
 	host,
 	path,
+	url,
 	userHeaders,
 	profile,
 	kind,
@@ -238,7 +312,7 @@ function buildH2Headers({
 	}
 	const FORBIDDEN_H2 = new Set(['connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'proxy-connection'])
 	const shapeInput = kind ? { kind, redirected, afterForm } : undefined
-	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile, shapeInput))) {
+	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile, shapeInput, url))) {
 		const lk = k.toLowerCase()
 		if (FORBIDDEN_H2.has(lk)) continue
 		h[lk] = v
@@ -251,6 +325,8 @@ function buildH2Headers({
 // overrides the URL-derived value rather than producing a duplicate line.
 export interface H1HeaderInput {
 	host: string
+	/** Current request URL; used to derive Sec-Fetch-Site from a caller Origin. */
+	url?: URL | string
 	userHeaders?: HeaderMap | null
 	profile?: Profile | null
 	kind?: RequestKind
@@ -258,7 +334,7 @@ export interface H1HeaderInput {
 	afterForm?: boolean
 }
 
-function buildH1Headers({ host, userHeaders, profile, kind, redirected, afterForm }: H1HeaderInput): string {
+function buildH1Headers({ host, url, userHeaders, profile, kind, redirected, afterForm }: H1HeaderInput): string {
 	let hostOverride: HeaderValue
 	if (userHeaders)
 		for (const [k, v] of Object.entries<HeaderValue>(userHeaders)) {
@@ -270,7 +346,7 @@ function buildH1Headers({ host, userHeaders, profile, kind, redirected, afterFor
 	const hostValue = hostOverride ?? host
 	const lines = [`Host: ${hostValue}`]
 	const shapeInput = kind ? { kind, redirected, afterForm } : undefined
-	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile, shapeInput))) {
+	for (const [k, v] of Object.entries(mergeProfileHeaders(userHeaders, profile, shapeInput, url))) {
 		lines.push(`${k}: ${v}`)
 	}
 	return lines.join('\r\n')
