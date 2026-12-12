@@ -2,7 +2,15 @@
 // Firefox 147 impersonation values (cipher/groups/sigalg lists, extension order,
 // settings, pseudo-header order) with the macOS navigation header set.
 
-import { CIPHERS, TLS_VERSIONS, GROUPS, SIGNATURE_ALGORITHMS, EXTENSIONS, CERTIFICATE_STATUS_TYPE, CERT_COMPRESSION } from '../utils/config.ts'
+import {
+	CIPHERS,
+	TLS_VERSIONS,
+	GROUPS,
+	SIGNATURE_ALGORITHMS,
+	EXTENSIONS,
+	CERTIFICATE_STATUS_TYPE,
+	CERT_COMPRESSION
+} from '../utils/config.ts'
 
 import type { Profile } from './types.ts'
 
@@ -24,16 +32,17 @@ const FIREFOX_147_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:147.0) 
 // Insertion order is the wire order for HTTP/2 request headers.
 const FIREFOX_147_HEADERS = Object.freeze({
 	'user-agent': FIREFOX_147_UA,
-	'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+	accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
 	'accept-language': 'en-US,en;q=0.9',
 	'accept-encoding': 'gzip, deflate, br, zstd',
 	'upgrade-insecure-requests': '1',
 	'sec-fetch-dest': 'document',
 	'sec-fetch-mode': 'navigate',
 	'sec-fetch-site': 'none',
-	'sec-fetch-user': '?1',
-	'priority': 'u=0, i',
-	'te': 'trailers',
+	// User-activated navigations only; callers fill `?1` when the action is user-initiated.
+	'sec-fetch-user': '',
+	priority: 'u=0, i',
+	te: 'trailers'
 })
 
 const profile = {
@@ -58,7 +67,7 @@ const profile = {
 			CIPHERS.TLS_RSA_WITH_AES_128_GCM_SHA256,
 			CIPHERS.TLS_RSA_WITH_AES_256_GCM_SHA384,
 			CIPHERS.TLS_RSA_WITH_AES_128_CBC_SHA,
-			CIPHERS.TLS_RSA_WITH_AES_256_CBC_SHA,
+			CIPHERS.TLS_RSA_WITH_AES_256_CBC_SHA
 		],
 
 		// Firefox uses a fixed wire order rather than per-instance shuffling.
@@ -80,7 +89,7 @@ const profile = {
 			{ id: EXTENSIONS.PSK_KEY_EXCHANGE_MODES },
 			{ id: EXTENSIONS.RECORD_SIZE_LIMIT },
 			{ id: EXTENSIONS.COMPRESS_CERTIFICATE },
-			{ id: EXTENSIONS.ENCRYPTED_CLIENT_HELLO },
+			{ id: EXTENSIONS.ENCRYPTED_CLIENT_HELLO }
 		],
 		// delegated_credentials and record_size_limit have no semantic builder;
 		// emit their captured bodies verbatim.
@@ -90,10 +99,10 @@ const profile = {
 				SIGNATURE_ALGORITHMS.ECDSA_SECP256R1_SHA256,
 				SIGNATURE_ALGORITHMS.ECDSA_SECP384R1_SHA384,
 				SIGNATURE_ALGORITHMS.ECDSA_SECP521R1_SHA512,
-				SIGNATURE_ALGORITHMS.ECDSA_SHA1,
+				SIGNATURE_ALGORITHMS.ECDSA_SHA1
 			]),
 			// record_size_limit: 16385
-			[EXTENSIONS.RECORD_SIZE_LIMIT]: u16(16385),
+			[EXTENSIONS.RECORD_SIZE_LIMIT]: u16(16385)
 		},
 
 		alpn: ['h2', 'http/1.1'],
@@ -109,7 +118,7 @@ const profile = {
 			SIGNATURE_ALGORITHMS.RSA_PKCS1_SHA384,
 			SIGNATURE_ALGORITHMS.RSA_PKCS1_SHA512,
 			SIGNATURE_ALGORITHMS.ECDSA_SHA1,
-			SIGNATURE_ALGORITHMS.RSA_PKCS1_SHA1,
+			SIGNATURE_ALGORITHMS.RSA_PKCS1_SHA1
 		],
 
 		supportedVersions: [TLS_VERSIONS.TLS1_3, TLS_VERSIONS.TLS1_2],
@@ -121,27 +130,23 @@ const profile = {
 			GROUPS.P384,
 			GROUPS.P521,
 			GROUPS.FFDHE2048,
-			GROUPS.FFDHE3072,
+			GROUPS.FFDHE3072
 		],
 
 		// key_share carries the MLKEM hybrid plus X25519 (no GREASE entry)
 		keyShareGroups: [GROUPS.X25519MLKEM768, GROUPS.X25519],
 
 		// compress_certificate: zlib, brotli, zstd
-		certCompressionAlgorithms: [
-			CERT_COMPRESSION.ZLIB,
-			CERT_COMPRESSION.BROTLI,
-			CERT_COMPRESSION.ZSTD,
-		],
+		certCompressionAlgorithms: [CERT_COMPRESSION.ZLIB, CERT_COMPRESSION.BROTLI, CERT_COMPRESSION.ZSTD],
 
 		statusRequest: {
 			certificateStatusType: CERTIFICATE_STATUS_TYPE.OCSP,
 			responderIdListLength: 0,
-			requestExtensionsLength: 0,
+			requestExtensionsLength: 0
 		},
 
 		// Firefox sends no GREASE codepoints anywhere in the ClientHello.
-		useGrease: false,
+		useGrease: false
 	},
 
 	http2: {
@@ -150,7 +155,7 @@ const profile = {
 			headerTableSize: 65536,
 			enablePush: false,
 			initialWindowSize: 131072,
-			maxFrameSize: 16384,
+			maxFrameSize: 16384
 		},
 
 		windowUpdateIncrement: 12517377,
@@ -160,13 +165,13 @@ const profile = {
 		priority: { weight: 42, exclusive: false, parent: 0 },
 
 		// m,p,a,s
-		pseudoHeaderOrder: [':method', ':path', ':authority', ':scheme'],
+		pseudoHeaderOrder: [':method', ':path', ':authority', ':scheme']
 	},
 
 	headers: FIREFOX_147_HEADERS,
 	// Identity header: callers may not replace the UA, mirroring a browser.
 	fixedHeaders: ['user-agent'],
-	userAgent: FIREFOX_147_UA,
+	userAgent: FIREFOX_147_UA
 } satisfies Profile
 
 export default profile

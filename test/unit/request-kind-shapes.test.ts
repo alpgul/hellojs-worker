@@ -50,6 +50,17 @@ it('navigate shape keeps a referer slot before accept-encoding', () => {
 	expect(keys.indexOf('referer')).toBeLessThan(keys.indexOf('accept-encoding'))
 })
 
+it('sec-fetch-user is a placeholder filled only by user activation', () => {
+	const idle = navHeaders()
+	expect(idle['sec-fetch-user']).toBeUndefined()
+
+	const activated = navHeaders({ 'Sec-Fetch-User': '?1' })
+	expect(activated['sec-fetch-user']).toBe('?1')
+	const keys = Object.keys(activated)
+	expect(keys.indexOf('sec-fetch-user')).toBeGreaterThan(keys.indexOf('sec-fetch-mode'))
+	expect(keys.indexOf('sec-fetch-user')).toBeLessThan(keys.indexOf('sec-fetch-dest'))
+})
+
 it('form shape keeps content-length/content-type positions when filled', () => {
 	const h = buildH2Headers({
 		method: 'POST',
@@ -94,7 +105,15 @@ it('unfilled placeholders are omitted, filled ones keep their position', () => {
 		kind: 'form',
 		userHeaders: {}
 	})
-	for (const name of ['content-length', 'content-type', 'origin', 'referer', 'cookie', 'authorization']) {
+	for (const name of [
+		'content-length',
+		'content-type',
+		'origin',
+		'referer',
+		'cookie',
+		'authorization',
+		'sec-fetch-user'
+	]) {
 		expect(empty[name], `${name} placeholder should be omitted`).toBeUndefined()
 	}
 	const filled = buildH2Headers({
@@ -271,5 +290,19 @@ it('a profile with only headers falls back to that set for every kind', () => {
 		kind: 'navigate'
 	})
 	expect(h['user-agent']).toBe(firefox.headers!['user-agent'])
-	expect(Object.keys(h).slice(4)).toStrictEqual(Object.keys(firefox.headers!))
+	// Empty placeholders (e.g. Sec-Fetch-User) are omitted until the caller fills them.
+	const expected = Object.keys(firefox.headers!).filter((k) => firefox.headers![k] !== '')
+	expect(Object.keys(h).slice(4)).toStrictEqual(expected)
+
+	const activated = buildH2Headers({
+		method: 'GET',
+		host: 'example.com',
+		path: '/',
+		userHeaders: { 'sec-fetch-user': '?1' },
+		profile: firefox,
+		kind: 'navigate'
+	})
+	const keys = Object.keys(activated)
+	expect(activated['sec-fetch-user']).toBe('?1')
+	expect(keys.indexOf('sec-fetch-user')).toBeLessThan(keys.indexOf('priority'))
 })

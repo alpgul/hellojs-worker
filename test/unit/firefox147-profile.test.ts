@@ -13,11 +13,8 @@ it('firefox147 is registered', () => {
 
 it('firefox147 cipher order matches the Firefox 147 offer', () => {
 	expect(firefox.tls.ciphers).toStrictEqual([
-		0x1301, 0x1303, 0x1302,
-		0xc02b, 0xc02f, 0xcca9, 0xcca8,
-		0xc02c, 0xc030,
-		0xc00a, 0xc009, 0xc013, 0xc014,
-		0x009c, 0x009d, 0x002f, 0x0035
+		0x1301, 0x1303, 0x1302, 0xc02b, 0xc02f, 0xcca9, 0xcca8, 0xc02c, 0xc030, 0xc00a, 0xc009, 0xc013, 0xc014, 0x009c,
+		0x009d, 0x002f, 0x0035
 	])
 })
 
@@ -71,7 +68,6 @@ it('firefox147 headers are emitted in profile order with m,p,a,s pseudo-headers'
 		'sec-fetch-dest',
 		'sec-fetch-mode',
 		'sec-fetch-site',
-		'sec-fetch-user',
 		'priority',
 		'te'
 	])

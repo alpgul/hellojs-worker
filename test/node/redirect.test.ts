@@ -155,13 +155,16 @@ it('a form POST redirected with 303 switches to the after-form shape and keeps i
 			method: 'POST',
 			body: 'a=1',
 			kind: 'form',
-			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				'sec-fetch-user': '?1'
+			},
 			profile: 'chrome147-mac',
 			verifyTLS: false
 		})
 		expect(landed.headers?.[':method'], 'after-form hop must be a GET').toBe('GET')
 		expect(landed.headers?.['cache-control'], 'after-form shape is sticky across a second hop').toBe('max-age=0')
-		expect(landed.headers?.['sec-fetch-user']).toBe('?1')
+		expect(landed.headers?.['sec-fetch-user'], 'a caller ?1 keeps its shape position').toBe('?1')
 		expect(landed.headers?.['content-type'], 'downgrade drops body framing').toBeUndefined()
 	} finally {
 		s.server.close()

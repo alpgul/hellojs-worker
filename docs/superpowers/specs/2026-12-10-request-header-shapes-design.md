@@ -28,8 +28,8 @@ kind, plus the order used after a redirect.
   the profile's redirect order; the GET after a form submission uses the
   `afterFormRedirect` shape.
 - Per-request headers (`Cookie`, `Content-Length`, `Content-Type`, `Origin`,
-  `Referer`, `Authorization`) keep a position in the shape and are filled per
-  request, as in the reference.
+  `Referer`, `Authorization`, `Sec-Fetch-User`) keep a position in the shape and are
+  filled per request, as in the reference.
 - HTTP/1.1 emits the profile's real capitalization; HTTP/2 and HTTP/3 lowercase
   names and drop connection-specific headers as before.
 - `chrome147-mac` ships all six shapes.
@@ -128,7 +128,9 @@ Rules:
 - Empty string values are position markers. They are emitted only when a value for
   that name exists in the per-request headers (caller, cookie jar, body prep, or
   `Alt-Used`). This is how `Cookie`, `Content-Length`, `Content-Type`, `Origin`,
-  `Referer` and `Authorization` keep their captured position.
+  `Referer`, `Authorization` and `Sec-Fetch-User` keep their captured position.
+  `Sec-Fetch-User` is always a marker: browsers send `?1` only for a user-activated
+  navigation, so the caller supplies it when the action is user-initiated.
 - Names a shape does not mention append after the shape in caller order (existing
   behaviour). `Host` and `Connection` are builder-managed; shape entries with those
   names are ignored.
@@ -244,7 +246,7 @@ Values use the existing Chrome 147 constants (UA, `sec-ch-ua`, `accept-language`
 | `Accept`                    | `text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7` |
 | `Sec-Fetch-Site`            | `none`                                                                                                                                    |
 | `Sec-Fetch-Mode`            | `navigate`                                                                                                                                |
-| `Sec-Fetch-User`            | `?1`                                                                                                                                      |
+| `Sec-Fetch-User`            | `''`                                                                                                                                      |
 | `Sec-Fetch-Dest`            | `document`                                                                                                                                |
 | `Referer`                   | `''`                                                                                                                                      |
 | `Accept-Encoding`           | `gzip, deflate, br, zstd`                                                                                                                 |
@@ -270,7 +272,7 @@ default.
 | `Accept`                              | navigation Accept |
 | `Sec-Fetch-Site`                      | `same-origin`     |
 | `Sec-Fetch-Mode`                      | `navigate`        |
-| `Sec-Fetch-User`                      | `?1`              |
+| `Sec-Fetch-User`                      | `''`              |
 | `Sec-Fetch-Dest`                      | `document`        |
 | `Referer`                             | `''`              |
 | `Accept-Encoding` / `Accept-Language` | profile           |
@@ -327,7 +329,7 @@ default.
 | `Accept`                              | navigation Accept |
 | `Sec-Fetch-Site`                      | `same-origin`     |
 | `Sec-Fetch-Mode`                      | `navigate`        |
-| `Sec-Fetch-User`                      | `?1`              |
+| `Sec-Fetch-User`                      | `''`              |
 | `Sec-Fetch-Dest`                      | `document`        |
 | `sec-ch-ua` / `-mobile` / `-platform` | Chrome 147        |
 | `Referer`                             | `''`              |
