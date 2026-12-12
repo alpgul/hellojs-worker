@@ -32,11 +32,25 @@ export interface EpochKeys {
 // AEAD = AES-128-GCM, hash = SHA-256, key length 16, iv length 12, hp key length 16.
 function deriveInitialKeys(dstConnectionId: Buffer): EpochKeys {
 	const initialSecret = HKDF.Extract('sha256', INITIAL_SALT_V1, dstConnectionId)
-	const clientInitialSecret = HKDF.ExpandLabel(initialSecret, 'client in', Buffer.alloc(0), HASH_LEN_SHA256, 'sha256', HASH_LEN_SHA256)
-	const serverInitialSecret = HKDF.ExpandLabel(initialSecret, 'server in', Buffer.alloc(0), HASH_LEN_SHA256, 'sha256', HASH_LEN_SHA256)
+	const clientInitialSecret = HKDF.ExpandLabel(
+		initialSecret,
+		'client in',
+		Buffer.alloc(0),
+		HASH_LEN_SHA256,
+		'sha256',
+		HASH_LEN_SHA256
+	)
+	const serverInitialSecret = HKDF.ExpandLabel(
+		initialSecret,
+		'server in',
+		Buffer.alloc(0),
+		HASH_LEN_SHA256,
+		'sha256',
+		HASH_LEN_SHA256
+	)
 	return {
 		client: deriveKeysFromSecret(clientInitialSecret, 'sha256', 16, 12),
-		server: deriveKeysFromSecret(serverInitialSecret, 'sha256', 16, 12),
+		server: deriveKeysFromSecret(serverInitialSecret, 'sha256', 16, 12)
 	}
 }
 
@@ -44,8 +58,8 @@ function deriveKeysFromSecret(secret: Buffer, hash: string, keyLen: number, ivLe
 	return {
 		secret,
 		key: HKDF.ExpandLabel(secret, 'quic key', Buffer.alloc(0), keyLen, hash, secret.length),
-		iv:  HKDF.ExpandLabel(secret, 'quic iv',  Buffer.alloc(0), ivLen, hash, secret.length),
-		hp:  HKDF.ExpandLabel(secret, 'quic hp',  Buffer.alloc(0), keyLen, hash, secret.length),
+		iv: HKDF.ExpandLabel(secret, 'quic iv', Buffer.alloc(0), ivLen, hash, secret.length),
+		hp: HKDF.ExpandLabel(secret, 'quic hp', Buffer.alloc(0), keyLen, hash, secret.length)
 	}
 }
 
@@ -58,12 +72,19 @@ function deriveKeyUpdate(
 	ivLen: number,
 	hpKeyFromPrev: Buffer
 ): PacketKeys {
-	const next = HKDF.ExpandLabel(currentSecret, 'quic ku', Buffer.alloc(0), currentSecret.length, hash, currentSecret.length)
+	const next = HKDF.ExpandLabel(
+		currentSecret,
+		'quic ku',
+		Buffer.alloc(0),
+		currentSecret.length,
+		hash,
+		currentSecret.length
+	)
 	return {
 		secret: next,
 		key: HKDF.ExpandLabel(next, 'quic key', Buffer.alloc(0), keyLen, hash, next.length),
-		iv:  HKDF.ExpandLabel(next, 'quic iv',  Buffer.alloc(0), ivLen, hash, next.length),
-		hp:  hpKeyFromPrev,   // HP key is NOT rotated on key update
+		iv: HKDF.ExpandLabel(next, 'quic iv', Buffer.alloc(0), ivLen, hash, next.length),
+		hp: hpKeyFromPrev // HP key is NOT rotated on key update
 	}
 }
 
@@ -190,5 +211,5 @@ export {
 	chacha20HeaderProtectionMask,
 	headerProtectionMask,
 	applyHeaderProtection,
-	removeHeaderProtection,
+	removeHeaderProtection
 }

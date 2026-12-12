@@ -12,8 +12,11 @@ import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import request from '../../index.ts'
-import type { FetchInit } from '../../index.ts'
 import { listenOnLoopback } from '../helpers/tcp.ts'
+
+import type { FetchInit } from '../../index.ts'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Server } from 'node:net'
 
 function genServerCert(): { key: Buffer; cert: Buffer } {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hjfr-'))
@@ -37,12 +40,10 @@ async function startH2(handler: (s: http2.ServerHttp2Stream) => void) {
 	return { server, url: `https://127.0.0.1:${port}` }
 }
 
-async function startH1(
-	handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void
-) {
+async function startH1(handler: (req: IncomingMessage, res: ServerResponse) => void) {
 	const { key, cert } = genServerCert()
 	const server = https.createServer({ key, cert, ALPNProtocols: ['http/1.1'] }, handler)
-	const port = await listenOnLoopback(server as unknown as import('node:net').Server)
+	const port = await listenOnLoopback(server as unknown as Server)
 	return { server, url: `https://127.0.0.1:${port}` }
 }
 

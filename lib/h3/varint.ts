@@ -23,12 +23,12 @@ function encode(value: number | bigint): Buffer {
 		b.writeUInt16BE(Number(v) | 0x4000, 0)
 		return b
 	}
-	if (v < (1n << 30n)) {
+	if (v < 1n << 30n) {
 		const b = Buffer.alloc(4)
 		b.writeUInt32BE((Number(v) | 0x80000000) >>> 0, 0)
 		return b
 	}
-	if (v < (1n << 62n)) {
+	if (v < 1n << 62n) {
 		const b = Buffer.alloc(8)
 		b.writeBigUInt64BE(v | 0xc000000000000000n, 0)
 		return b
@@ -51,7 +51,8 @@ function decode(buf: Uint8Array, offset = 0): DecodedVarint {
 		value = ((first & 0x3f) << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3]
 	} else {
 		// 8 bytes — use BigInt then narrow
-		const big = (BigInt(first & 0x3f) << 56n) |
+		const big =
+			(BigInt(first & 0x3f) << 56n) |
 			(BigInt(buf[offset + 1]) << 48n) |
 			(BigInt(buf[offset + 2]) << 40n) |
 			(BigInt(buf[offset + 3]) << 32n) |
@@ -67,7 +68,10 @@ function decode(buf: Uint8Array, offset = 0): DecodedVarint {
 // Encode a fixed-length big-endian uint with the supplied byte count (used for QUIC packet numbers, which are NOT varints; they're 1-4 byte fixed BE).
 function encodeUint(value: number, byteLen: number): Buffer {
 	const b = Buffer.alloc(byteLen)
-	for (let i = byteLen - 1; i >= 0; i--) { b[i] = value & 0xff; value >>>= 8 }
+	for (let i = byteLen - 1; i >= 0; i--) {
+		b[i] = value & 0xff
+		value >>>= 8
+	}
 	return b
 }
 

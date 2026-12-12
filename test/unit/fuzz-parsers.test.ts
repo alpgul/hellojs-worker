@@ -48,18 +48,26 @@ function mutate(buf: Buffer, n = 4): Buffer {
 }
 
 function fuzz(name: string, fn: () => void): void {
-	it(`fuzz: ${name}`, () => {
-		let panics = 0
-		for (let i = 0; i < ITERATIONS; i++) {
-			try { fn() } catch {
-				// Throws are acceptable. We're only watching for hangs (timeout) or process exits.
-				panics++
+	it(
+		`fuzz: ${name}`,
+		() => {
+			let panics = 0
+			for (let i = 0; i < ITERATIONS; i++) {
+				try {
+					fn()
+				} catch {
+					// Throws are acceptable. We're only watching for hangs (timeout) or process exits.
+					panics++
+				}
 			}
-		}
-		// The assertion is that we ran ITERATIONS rounds without dying: reaching the counter
-		// at all proves no hang, and every throw was caught at the call site.
-		expect(panics, `${name}: ran ${ITERATIONS} iterations (${panics} threw, all caught)`).toBeLessThanOrEqual(ITERATIONS)
-	}, TIMEOUT_MS)
+			// The assertion is that we ran ITERATIONS rounds without dying: reaching the counter
+			// at all proves no hang, and every throw was caught at the call site.
+			expect(panics, `${name}: ran ${ITERATIONS} iterations (${panics} threw, all caught)`).toBeLessThanOrEqual(
+				ITERATIONS
+			)
+		},
+		TIMEOUT_MS
+	)
 }
 
 // The fuzz target only reads a handful of these fields, so the fixture spells out the AEAD
@@ -76,7 +84,14 @@ fuzz('HPACK decoder on mutated-good blocks', () => {
 	const dt = new hpack.DynamicTable(4096)
 	// Build a known-good block then mutate
 	const enc = new hpack.DynamicTable(4096)
-	const good = hpack.encode([[':method', 'GET'], [':path', '/foo'], ['accept', '*/*']], enc)
+	const good = hpack.encode(
+		[
+			[':method', 'GET'],
+			[':path', '/foo'],
+			['accept', '*/*']
+		],
+		enc
+	)
 	hpack.decode(mutate(good, 3), dt)
 })
 
@@ -86,10 +101,7 @@ fuzz('HPACK encoder on random header pairs', () => {
 	const pairs: [string, string][] = []
 	const count = Math.floor(Math.random() * 8)
 	for (let i = 0; i < count; i++) {
-		pairs.push([
-			randomBuf(32).toString('hex'),
-			randomBuf(64).toString('base64'),
-		])
+		pairs.push([randomBuf(32).toString('hex'), randomBuf(64).toString('base64')])
 	}
 	hpack.encode(pairs, dt)
 })
@@ -108,12 +120,20 @@ fuzz('h2 frame parser on random bytes', () => {
 fuzz('TLS 1.2 GCM record codec on truncated input', () => {
 	const keys: RecordKeys = { key: crypto.randomBytes(16), iv: crypto.randomBytes(4), mac: null }
 	const garbage = randomBuf(64)
-	try { records.decryptRecord(suite, keys, 0, 0x17, garbage) } catch { /* the harness counts throws */ }
+	try {
+		records.decryptRecord(suite, keys, 0, 0x17, garbage)
+	} catch {
+		/* the harness counts throws */
+	}
 })
 
 // -------- Cert chain parser (X509) --------
 fuzz('Cert validate on random DER blobs', () => {
-	try { validateChain([randomBuf(512)], 'example.com') } catch { /* the harness counts throws */ }
+	try {
+		validateChain([randomBuf(512)], 'example.com')
+	} catch {
+		/* the harness counts throws */
+	}
 })
 
 // -------- QUIC varint --------
@@ -125,26 +145,44 @@ fuzz('QUIC varint decode on random bytes', () => {
 			const { length } = varint.decode(buf, off)
 			if (length === 0) break
 			off += length
-		} catch { break }
+		} catch {
+			break
+		}
 	}
 })
 
 // -------- QUIC packet parser --------
 fuzz('QUIC packet parse on random bytes', () => {
-	try { packet.parsePacket(randomBuf(256), 0, {}, 8) } catch { /* the harness counts throws */ }
+	try {
+		packet.parsePacket(randomBuf(256), 0, {}, 8)
+	} catch {
+		/* the harness counts throws */
+	}
 })
 
 // -------- QPACK decoder --------
 fuzz('QPACK decoder on random bytes', () => {
-	try { qpack.decodeHeaders(randomBuf(256)) } catch { /* the harness counts throws */ }
+	try {
+		qpack.decodeHeaders(randomBuf(256))
+	} catch {
+		/* the harness counts throws */
+	}
 })
 
 // -------- Huffman codec --------
 fuzz('Huffman decoder on random bytes', () => {
-	try { huffman.decode(randomBuf(128)) } catch { /* the harness counts throws */ }
+	try {
+		huffman.decode(randomBuf(128))
+	} catch {
+		/* the harness counts throws */
+	}
 })
 
 // -------- Transport params parser --------
 fuzz('QUIC transport params on random bytes', () => {
-	try { tp.decode(randomBuf(128)) } catch { /* the harness counts throws */ }
+	try {
+		tp.decode(randomBuf(128))
+	} catch {
+		/* the harness counts throws */
+	}
 })

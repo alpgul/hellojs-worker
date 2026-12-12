@@ -8,7 +8,14 @@ import { generateKeyPairSync } from 'node:crypto'
 
 import { expect, it } from 'vitest'
 
-import { decapsulateMlKem, deriveHybridSharedSecret, generateMlKemKeyPair, MLKEM_CT_LEN, MLKEM_PK_LEN, X25519_LEN } from '../../lib/tls/mlkem.ts'
+import {
+	decapsulateMlKem,
+	deriveHybridSharedSecret,
+	generateMlKemKeyPair,
+	MLKEM_CT_LEN,
+	MLKEM_PK_LEN,
+	X25519_LEN
+} from '../../lib/tls/mlkem.ts'
 import { deriveX25519SharedSecret } from '../../lib/tls/x25519.ts'
 import { hex } from '../helpers/bytes.ts'
 
@@ -70,6 +77,7 @@ it('deriveHybridSharedSecret concatenates ML-KEM first, then X25519', async () =
 it('deriveHybridSharedSecret rejects a server_share of the wrong length', async () => {
 	const { sk } = await generateMlKemKeyPair()
 	const short = Buffer.alloc(MLKEM_CT_LEN + X25519_LEN - 1)
-	await expect(deriveHybridSharedSecret(short, sk, generateKeyPairSync('x25519').privateKey))
-		.rejects.toThrow(/unexpected X25519MLKEM768 server_share length/)
+	await expect(deriveHybridSharedSecret(short, sk, generateKeyPairSync('x25519').privateKey)).rejects.toThrow(
+		/unexpected X25519MLKEM768 server_share length/
+	)
 })

@@ -86,12 +86,12 @@ function splitOutsideQuotes(input: string, delimiter: string): string[] {
 }
 
 function parseAuthority(authority: string, origin: URL): { host: string; port: number } | null {
-	const raw = authority.trim().replace(/^"|"$/g, '')
+	const raw = authority.trim().replaceAll(/^"|"$/g, '')
 	let host: string
 	let portText: string
 	if (raw.startsWith(':')) {
 		// `:port` means "same host as the origin" (RFC 7838 §3).
-		host = origin.hostname.replace(/^\[|\]$/g, '')
+		host = origin.hostname.replaceAll(/^\[|\]$/g, '')
 		portText = raw.slice(1)
 	} else {
 		const match = /^\[([^\]]+)\]:(\d{1,5})$|^([^:\]]+):(\d{1,5})$/.exec(raw)
@@ -125,7 +125,7 @@ function parseAltSvc(value: string, origin: URL): AltEntry[] {
 			const raw = param
 				.slice(sep + 1)
 				.trim()
-				.replace(/^"|"$/g, '')
+				.replaceAll(/^"|"$/g, '')
 			if (name === 'ma') {
 				const seconds = Number(raw)
 				if (Number.isFinite(seconds) && seconds >= 0) maxAgeMs = seconds * 1000

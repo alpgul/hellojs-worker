@@ -14,8 +14,14 @@ interface JsonRecord {
 function captureLogs(fn: () => void): string[] {
 	const orig = console.log
 	const out: string[] = []
-	console.log = (...args: unknown[]) => { out.push(String(args[0])) }
-	try { fn() } finally { console.log = orig }
+	console.log = (...args: unknown[]) => {
+		out.push(String(args[0]))
+	}
+	try {
+		fn()
+	} finally {
+		console.log = orig
+	}
 	return out
 }
 
@@ -27,14 +33,24 @@ afterEach(() => {
 it('default level is off (silent)', () => {
 	logger.setLevel('off')
 	const log = logger('[t]')
-	const out = captureLogs(() => { log.error('err'); log.warn('warn'); log.notify('info') })
+	const out = captureLogs(() => {
+		log.error('err')
+		log.warn('warn')
+		log.notify('info')
+	})
 	expect(out).toStrictEqual([])
 })
 
 it('level=info shows info/warn/error but not debug/trace', () => {
 	logger.setLevel('info')
 	const log = logger('[t]')
-	const out = captureLogs(() => { log.error('err'); log.warn('warn'); log.notify('info'); log.debug('debug'); log.trace('trace') })
+	const out = captureLogs(() => {
+		log.error('err')
+		log.warn('warn')
+		log.notify('info')
+		log.debug('debug')
+		log.trace('trace')
+	})
 	expect(out.length).toBe(3)
 })
 

@@ -23,7 +23,6 @@
 
 import * as crypto from 'node:crypto'
 
-
 import { verifySignature } from './sig-verify.ts'
 
 import type { SignatureSpec } from './sig-verify.ts'
@@ -100,7 +99,8 @@ function findSctExtension(certDer: Buffer): Buffer | null {
 			const extBody = seq.value
 			let q = 0
 			while (q < extBody.length) {
-				const ext = readTLV(extBody, q); q = ext.end
+				const ext = readTLV(extBody, q)
+				q = ext.end
 				// Extension ::= SEQUENCE { extnID OID, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }
 				const ev = ext.value
 				const oid = readTLV(ev, 0)
@@ -109,7 +109,10 @@ function findSctExtension(certDer: Buffer): Buffer | null {
 				// next is either critical BOOLEAN or extnValue OCTET STRING
 				let nextOff = oid.end
 				let next = readTLV(ev, nextOff)
-				if (next.tag === 0x01) { nextOff = next.end; next = readTLV(ev, nextOff) }
+				if (next.tag === 0x01) {
+					nextOff = next.end
+					next = readTLV(ev, nextOff)
+				}
 				if ((next.tag & 0x1f) !== 0x04) return null
 				// next.value is an OCTET STRING whose content is ALSO an OCTET STRING (RFC 6962 §3.3)
 				const inner = readTLV(next.value, 0)
@@ -131,7 +134,8 @@ function parseSctList(buf: Buffer): CertificateTimestamp[] {
 	let p = 2
 	const end = 2 + total
 	while (p < end) {
-		const sctLen = buf.readUInt16BE(p); p += 2
+		const sctLen = buf.readUInt16BE(p)
+		p += 2
 		const body = buf.subarray(p, p + sctLen)
 		p += sctLen
 		if (body.length < 1 + 32 + 8 + 2) continue
@@ -143,13 +147,17 @@ function parseSctList(buf: Buffer): CertificateTimestamp[] {
 		// digitally-signed: struct { SignatureAndHashAlgorithm algorithm; opaque signature<0..2^16-1>; }
 		const sigOff = 43 + extLen
 		if (sigOff + 4 > body.length) continue
-		const sigAlgHash = body[sigOff]      // 2=sha1 4=sha256 5=sha384 6=sha512
-		const sigAlgKey  = body[sigOff + 1]  // 1=rsa 3=ecdsa
+		const sigAlgHash = body[sigOff] // 2=sha1 4=sha256 5=sha384 6=sha512
+		const sigAlgKey = body[sigOff + 1] // 1=rsa 3=ecdsa
 		const sigLen = body.readUInt16BE(sigOff + 2)
 		const signature = body.subarray(sigOff + 4, sigOff + 4 + sigLen)
 		out.push({
-			version, logId: Buffer.from(logId), timestamp, extensions: Buffer.from(extensions),
-			sigAlg: { hash: sigAlgHash, key: sigAlgKey }, signature: Buffer.from(signature),
+			version,
+			logId: Buffer.from(logId),
+			timestamp,
+			extensions: Buffer.from(extensions),
+			sigAlg: { hash: sigAlgHash, key: sigAlgKey },
+			signature: Buffer.from(signature)
 		})
 	}
 	return out
@@ -189,30 +197,42 @@ function verifySct(sct: CertificateTimestamp, leafCertDer: Buffer, logKeys: LogK
 	// Build signed_struct for x509_entry. Embedded-SCT (precert_entry) verification is out
 	// of scope here for the reasons in the function doc; callers verifying embedded SCTs
 	// should use a CT-library or implement the precert reconstruction.
-	const HASH_MAP: Record<number, string> = { 2: 'SHA-1', 4: 'SHA-256', 5: 'SHA-384', 6: 'SHA-512' }   // md5/sha224: no verifier for them here
+	const HASH_MAP: Record<number, string> = { 2: 'SHA-1', 4: 'SHA-256', 5: 'SHA-384', 6: 'SHA-512' } // md5/sha224: no verifier for them here
 	const hash = HASH_MAP[sct.sigAlg.hash]
 	if (!hash) return { verified: false, reason: 'unsupported hash' }
-	const KEY_MAP: Record<number, SignatureSpec['type']> = { 1: 'rsa-pkcs1', 3: 'ecdsa', 4: 'eddsa' }   // SignatureAlgorithm from RFC 5246
+	const KEY_MAP: Record<number, SignatureSpec['type']> = { 1: 'rsa-pkcs1', 3: 'ecdsa', 4: 'eddsa' } // SignatureAlgorithm from RFC 5246
 	const type = KEY_MAP[sct.sigAlg.key]
 	if (!type) return { verified: false, reason: 'unsupported key algorithm' }
 
 	// signed_struct: 1 byte version | 1 byte sig_type | 8 bytes timestamp | 2 bytes entry_type
 	// | 3 bytes cert len | cert bytes | 2 bytes ext_len | ext bytes
-	const tsBuf = Buffer.alloc(8); tsBuf.writeBigUInt64BE(BigInt(sct.timestamp), 0)
-	const entryType = Buffer.from([0x00, 0x00])  // x509_entry
-	const certLen = Buffer.from([(leafCertDer.length >> 16) & 0xff, (leafCertDer.length >> 8) & 0xff, leafCertDer.length & 0xff])
-	const extLen = Buffer.alloc(2); extLen.writeUInt16BE(sct.extensions.length, 0)
+	const tsBuf = Buffer.alloc(8)
+	tsBuf.writeBigUInt64BE(BigInt(sct.timestamp), 0)
+	const entryType = Buffer.from([0x00, 0x00]) // x509_entry
+	const certLen = Buffer.from([
+		(leafCertDer.length >> 16) & 0xff,
+		(leafCertDer.length >> 8) & 0xff,
+		leafCertDer.length & 0xff
+	])
+	const extLen = Buffer.alloc(2)
+	extLen.writeUInt16BE(sct.extensions.length, 0)
 	const signed = Buffer.concat([
 		Buffer.from([sct.version]),
-		Buffer.from([0x00]),  // certificate_timestamp
+		Buffer.from([0x00]), // certificate_timestamp
 		tsBuf,
 		entryType,
-		certLen, leafCertDer,
-		extLen, sct.extensions,
+		certLen,
+		leafCertDer,
+		extLen,
+		sct.extensions
 	])
 
 	let spki: Buffer
-	try { spki = toSpkiDer(pubKey) } catch (e) { return { verified: false, reason: e instanceof Error ? e.message : String(e) } }
+	try {
+		spki = toSpkiDer(pubKey)
+	} catch (e) {
+		return { verified: false, reason: e instanceof Error ? e.message : String(e) }
+	}
 	// sig-verify runs the streaming node:crypto verifier, so this stays synchronous — the reason
 	// the handshake parsers do not have to pause for it.
 	const ok = verifySignature({ type, hash }, spki, signed, sct.signature)

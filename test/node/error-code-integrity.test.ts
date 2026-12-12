@@ -10,8 +10,8 @@ import * as path from 'node:path'
 
 import { expect, it } from 'vitest'
 
-import { TLS } from '../../lib/tls/tls.ts'
 import { CODES, CATEGORY, wrap } from '../../lib/errors.ts'
+import { TLS } from '../../lib/tls/tls.ts'
 
 const ROOT = path.resolve(__dirname, '..', '..')
 
@@ -37,7 +37,7 @@ function taggedCodes(): string[] {
 			for (const m of text.matchAll(re)) found.add(m[1])
 		}
 	}
-	return [...found].sort()
+	return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
 it('every code tagged by a subsystem exists in the CODES taxonomy', () => {

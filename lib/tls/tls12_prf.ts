@@ -47,7 +47,13 @@ function extendedMasterSecret(hash: string, pms: Uint8Array, sessionHash: Uint8A
 	return prf(hash, pms, 'extended master secret', sessionHash, 48)
 }
 
-function keyBlock(hash: string, ms: Uint8Array, serverRandom: Uint8Array, clientRandom: Uint8Array, length: number): Buffer {
+function keyBlock(
+	hash: string,
+	ms: Uint8Array,
+	serverRandom: Uint8Array,
+	clientRandom: Uint8Array,
+	length: number
+): Buffer {
 	return prf(hash, ms, 'key expansion', Buffer.concat([serverRandom, clientRandom]), length)
 }
 

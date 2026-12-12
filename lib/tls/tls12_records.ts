@@ -51,7 +51,8 @@ export interface RecordKeys {
 function recordHeader(type: number, length: number): Buffer {
 	const h = Buffer.alloc(5)
 	h[0] = type
-	h[1] = 0x03; h[2] = 0x03
+	h[1] = 0x03
+	h[2] = 0x03
 	h.writeUInt16BE(length, 3)
 	return h
 }
@@ -67,17 +68,25 @@ function aeadAAD(seq: number, type: number, plaintextLen: number): Buffer {
 	const aad = Buffer.alloc(13)
 	seqBuf(seq).copy(aad, 0)
 	aad[8] = type
-	aad[9] = 0x03; aad[10] = 0x03
+	aad[9] = 0x03
+	aad[10] = 0x03
 	aad.writeUInt16BE(plaintextLen, 11)
 	return aad
 }
 
 // Build a TLS 1.2 ciphertext record encrypting `plaintext` under AES-GCM.
-function encryptGcm(aead: CipherGCMTypes, key: Buffer, implicitIv: Buffer, seq: number, contentType: number, plaintext: Buffer): Buffer {
+function encryptGcm(
+	aead: CipherGCMTypes,
+	key: Buffer,
+	implicitIv: Buffer,
+	seq: number,
+	contentType: number,
+	plaintext: Buffer
+): Buffer {
 	// explicit_nonce: 8 bytes. Easiest invariant: use the sequence number (big-endian)
 	// so it's unique per record under this key. Matches what mbedtls/openssl do.
 	const explicitNonce = seqBuf(seq)
-	const nonce = Buffer.concat([implicitIv, explicitNonce])   // 4 + 8 = 12 bytes
+	const nonce = Buffer.concat([implicitIv, explicitNonce]) // 4 + 8 = 12 bytes
 	const aad = aeadAAD(seq, contentType, plaintext.length)
 	const c = crypto.createCipheriv(aead, key, nonce, { authTagLength: 16 })
 	c.setAAD(aad)
@@ -87,12 +96,19 @@ function encryptGcm(aead: CipherGCMTypes, key: Buffer, implicitIv: Buffer, seq: 
 	return Buffer.concat([recordHeader(contentType, fragment.length), fragment])
 }
 
-function decryptGcm(aead: CipherGCMTypes, key: Buffer, implicitIv: Buffer, seq: number, contentType: number, ciphertextRecordPayload: Buffer): Buffer {
+function decryptGcm(
+	aead: CipherGCMTypes,
+	key: Buffer,
+	implicitIv: Buffer,
+	seq: number,
+	contentType: number,
+	ciphertextRecordPayload: Buffer
+): Buffer {
 	if (ciphertextRecordPayload.length < 8 + 16) throw new Error('TLS 1.2 GCM record too short')
 	const explicitNonce = ciphertextRecordPayload.subarray(0, 8)
 	const nonce = Buffer.concat([implicitIv, explicitNonce])
-	const tag = ciphertextRecordPayload.subarray(ciphertextRecordPayload.length - 16)
-	const ct = ciphertextRecordPayload.subarray(8, ciphertextRecordPayload.length - 16)
+	const tag = ciphertextRecordPayload.subarray(-16)
+	const ct = ciphertextRecordPayload.subarray(8, -16)
 	const aad = aeadAAD(seq, contentType, ct.length)
 	const d = crypto.createDecipheriv(aead, key, nonce, { authTagLength: 16 })
 	d.setAAD(aad)
@@ -114,13 +130,19 @@ function encryptChaCha(key: Buffer, implicitIv12: Buffer, seq: number, contentTy
 	return Buffer.concat([recordHeader(contentType, fragment.length), fragment])
 }
 
-function decryptChaCha(key: Buffer, implicitIv12: Buffer, seq: number, contentType: number, ciphertextRecordPayload: Buffer): Buffer {
+function decryptChaCha(
+	key: Buffer,
+	implicitIv12: Buffer,
+	seq: number,
+	contentType: number,
+	ciphertextRecordPayload: Buffer
+): Buffer {
 	if (ciphertextRecordPayload.length < 16) throw new Error('TLS 1.2 ChaCha20 record too short')
 	const nonce = Buffer.from(implicitIv12)
 	const sBuf = seqBuf(seq)
 	for (let i = 0; i < 8; i++) nonce[4 + i] ^= sBuf[i]
-	const tag = ciphertextRecordPayload.subarray(ciphertextRecordPayload.length - 16)
-	const ct = ciphertextRecordPayload.subarray(0, ciphertextRecordPayload.length - 16)
+	const tag = ciphertextRecordPayload.subarray(-16)
+	const ct = ciphertextRecordPayload.subarray(0, -16)
 	const aad = aeadAAD(seq, contentType, ct.length)
 	const d = crypto.createDecipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 }) as unknown as AeadCipher
 	d.setAAD(aad)
@@ -133,14 +155,23 @@ function decryptChaCha(key: Buffer, implicitIv12: Buffer, seq: number, contentTy
 //   MAC = HMAC(macKey, seq(8) || type(1) || version(2) || content_length(2) || content)
 //   padding: padLen bytes all equal to padLen, then 1 byte = padLen. Total encrypted
 //   region is a multiple of blocksize.
-function encryptCbc(macAlg: string, macLen: number, encKey: Buffer, macKey: Buffer, seq: number, contentType: number, plaintext: Buffer): Buffer {
+function encryptCbc(
+	macAlg: string,
+	macLen: number,
+	encKey: Buffer,
+	macKey: Buffer,
+	seq: number,
+	contentType: number,
+	plaintext: Buffer
+): Buffer {
 	const blockSize = 16
 
 	// MAC over seq + type + version + plaintext_length + plaintext
 	const macInput = Buffer.alloc(13 + plaintext.length)
 	seqBuf(seq).copy(macInput, 0)
 	macInput[8] = contentType
-	macInput[9] = 0x03; macInput[10] = 0x03
+	macInput[9] = 0x03
+	macInput[10] = 0x03
 	macInput.writeUInt16BE(plaintext.length, 11)
 	plaintext.copy(macInput, 13)
 	const mac = crypto.createHmac(macAlg, macKey).update(macInput).digest()
@@ -163,7 +194,15 @@ function encryptCbc(macAlg: string, macLen: number, encKey: Buffer, macKey: Buff
 	return Buffer.concat([recordHeader(contentType, fragment.length), fragment])
 }
 
-function decryptCbc(macAlg: string, macLen: number, encKey: Buffer, macKey: Buffer, seq: number, contentType: number, payload: Buffer): Buffer {
+function decryptCbc(
+	macAlg: string,
+	macLen: number,
+	encKey: Buffer,
+	macKey: Buffer,
+	seq: number,
+	contentType: number,
+	payload: Buffer
+): Buffer {
 	const blockSize = 16
 	const aesAlg = encKey.length === 16 ? 'aes-128-cbc' : 'aes-256-cbc'
 	const iv = payload.subarray(0, blockSize)
@@ -173,8 +212,8 @@ function decryptCbc(macAlg: string, macLen: number, encKey: Buffer, macKey: Buff
 	const pt = Buffer.concat([d.update(ct), d.final()])
 
 	// Strip padding
-	const padLen = pt[pt.length - 1]
-	if (padLen + 1 > pt.length) throw new Error('CBC: invalid padding')
+	const padLen = pt.at(-1)
+	if (padLen === undefined || padLen + 1 > pt.length) throw new Error('CBC: invalid padding')
 	for (let i = pt.length - 1 - padLen; i < pt.length; i++) {
 		if (pt[i] !== padLen) throw new Error('CBC: bad padding byte')
 	}
@@ -187,7 +226,8 @@ function decryptCbc(macAlg: string, macLen: number, encKey: Buffer, macKey: Buff
 	const macInput = Buffer.alloc(13 + content.length)
 	seqBuf(seq).copy(macInput, 0)
 	macInput[8] = contentType
-	macInput[9] = 0x03; macInput[10] = 0x03
+	macInput[9] = 0x03
+	macInput[10] = 0x03
 	macInput.writeUInt16BE(content.length, 11)
 	content.copy(macInput, 13)
 	const expected = crypto.createHmac(macAlg, macKey).update(macInput).digest()
@@ -196,21 +236,34 @@ function decryptCbc(macAlg: string, macLen: number, encKey: Buffer, macKey: Buff
 }
 
 // Dispatcher: pick the right encrypt/decrypt based on cipher.aead.
-function encryptRecord(cipher: CipherSuite12, keys: RecordKeys, seq: number, contentType: number, plaintext: Buffer): Buffer {
+function encryptRecord(
+	cipher: CipherSuite12,
+	keys: RecordKeys,
+	seq: number,
+	contentType: number,
+	plaintext: Buffer
+): Buffer {
 	if (cipher.aead === 'aes-128-gcm' || cipher.aead === 'aes-256-gcm') {
 		return encryptGcm(cipher.aead, keys.key, keys.iv, seq, contentType, plaintext)
 	}
 	if (cipher.aead === 'chacha20-poly1305') {
 		return encryptChaCha(keys.key, keys.iv, seq, contentType, plaintext)
 	}
-	if (cipher.mac) {   // CBC
+	if (cipher.mac) {
+		// CBC
 		if (!keys.mac) throw new Error('CBC suite negotiated without a MAC key')
 		return encryptCbc(cipher.mac, cipher.macLen, keys.key, keys.mac, seq, contentType, plaintext)
 	}
 	throw new Error(`encryptRecord: unsupported cipher ${cipher.name}`)
 }
 
-function decryptRecord(cipher: CipherSuite12, keys: RecordKeys, seq: number, contentType: number, payload: Buffer): Buffer {
+function decryptRecord(
+	cipher: CipherSuite12,
+	keys: RecordKeys,
+	seq: number,
+	contentType: number,
+	payload: Buffer
+): Buffer {
 	if (cipher.aead === 'aes-128-gcm' || cipher.aead === 'aes-256-gcm') {
 		return decryptGcm(cipher.aead, keys.key, keys.iv, seq, contentType, payload)
 	}
@@ -225,8 +278,13 @@ function decryptRecord(cipher: CipherSuite12, keys: RecordKeys, seq: number, con
 }
 
 export {
-	recordHeader, aeadAAD, seqBuf,
-	encryptGcm, decryptGcm,
-	encryptChaCha, decryptChaCha,
-	encryptRecord, decryptRecord,
+	recordHeader,
+	aeadAAD,
+	seqBuf,
+	encryptGcm,
+	decryptGcm,
+	encryptChaCha,
+	decryptChaCha,
+	encryptRecord,
+	decryptRecord
 }

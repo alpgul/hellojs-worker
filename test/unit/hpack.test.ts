@@ -15,11 +15,14 @@ it('static table indexes match RFC 7541 Appendix A', () => {
 
 it('encode: all-static-indexed headers produce 1-byte-per-header output', () => {
 	const table = new hpack.DynamicTable(4096)
-	const got = hpack.encode([
-		[':method', 'GET'],
-		[':scheme', 'https'],
-		[':path', '/'],
-	], table)
+	const got = hpack.encode(
+		[
+			[':method', 'GET'],
+			[':scheme', 'https'],
+			[':path', '/']
+		],
+		table
+	)
 	expect(hex(got)).toBe(hex(Buffer.from([0x82, 0x87, 0x84])))
 })
 
@@ -34,7 +37,7 @@ it('encode + decode round-trip preserves headers', () => {
 		['user-agent', 'hellojs-test/1.0'],
 		['content-type', 'application/json'],
 		['accept', '*/*'],
-		['x-custom-header', 'opaque-token-value-here'],
+		['x-custom-header', 'opaque-token-value-here']
 	]
 	const wire = hpack.encode(headers, enc)
 	const decoded = hpack.decode(wire, dec)
@@ -48,7 +51,7 @@ it('Huffman-shorter values get the Huffman bit set', () => {
 	// First byte is literal-name-ref to static idx 1 (:authority) with 4-bit prefix → 0x01.
 	// Next byte is string length: top bit set indicates Huffman.
 	expect(wire[0]).toBe(0x01)
-	expect((wire[1] & 0x80), 'value should be Huffman-encoded').toBe(0x80)
+	expect(wire[1] & 0x80, 'value should be Huffman-encoded').toBe(0x80)
 })
 
 it('Dynamic table can be exercised via Insert With Incremental Indexing', () => {
@@ -57,11 +60,14 @@ it('Dynamic table can be exercised via Insert With Incremental Indexing', () => 
 	const dec = new hpack.DynamicTable(4096)
 	// 0x40 = Literal Header Field with Incremental Indexing — New Name.
 	// Then string-encoded name "custom" + string-encoded value "thing".
-	const name = 'custom', value = 'thing'
+	const name = 'custom',
+		value = 'thing'
 	const wire = Buffer.concat([
 		Buffer.from([0x40]),
-		Buffer.from([name.length]), Buffer.from(name),
-		Buffer.from([value.length]), Buffer.from(value),
+		Buffer.from([name.length]),
+		Buffer.from(name),
+		Buffer.from([value.length]),
+		Buffer.from(value)
 	])
 	const decoded = hpack.decode(wire, dec)
 	expect(decoded).toStrictEqual([['custom', 'thing']])
@@ -82,9 +88,9 @@ it('Decoder lookup spans static + dynamic', () => {
 
 it('Dynamic table evicts entries when capacity exceeded', () => {
 	const t = new hpack.DynamicTable(80)
-	t.add('a', 'x')   // 1 + 1 + 32 = 34
-	t.add('b', 'y')   // 34 + 34 = 68
-	t.add('c', 'z')   // 68 + 34 = 102 > 80 → evict oldest
+	t.add('a', 'x') // 1 + 1 + 32 = 34
+	t.add('b', 'y') // 34 + 34 = 68
+	t.add('c', 'z') // 68 + 34 = 102 > 80 → evict oldest
 	expect(t.size).toBeLessThanOrEqual(80)
 	// Oldest ('a') should be gone
 	expect(t.entries.find(([n]) => n === 'a')).toBeUndefined()

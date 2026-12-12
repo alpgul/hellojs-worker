@@ -24,7 +24,14 @@ function Expand(hash: string, prk: Bytes, info: Bytes, L: number, hashlen: numbe
 }
 
 // RFC 8446: HKDF-Expand-Label(secret, label, context, L)
-function ExpandLabel(secret: Bytes, label: string, context: Bytes | null, L: number, hash: string, hashlen: number): Buffer {
+function ExpandLabel(
+	secret: Bytes,
+	label: string,
+	context: Bytes | null,
+	L: number,
+	hash: string,
+	hashlen: number
+): Buffer {
 	const fullLabel = Buffer.from('tls13 ' + label, 'ascii')
 	const ctx = Buffer.from(context || [])
 	const info = Buffer.concat([
@@ -43,20 +50,14 @@ function ExpandLabel(secret: Bytes, label: string, context: Bytes | null, L: num
 
 function sha256(...bufs: Bytes[]): Buffer {
 	const h = crypto.createHash('sha256')
-	bufs.forEach(b => h.update(b))
+	bufs.forEach((b) => h.update(b))
 	return h.digest()
 }
 
 function sha384(...bufs: Bytes[]): Buffer {
 	const h = crypto.createHash('sha384')
-	bufs.forEach(b => h.update(b))
+	bufs.forEach((b) => h.update(b))
 	return h.digest()
 }
 
-export {
-	Extract,
-	Expand,
-	ExpandLabel,
-	sha256,
-	sha384
-}
+export { Extract, Expand, ExpandLabel, sha256, sha384 }

@@ -3,8 +3,8 @@
 // `normalizeDialHost` canonicalises an IP literal or hostname.
 import { describe, expect, it } from 'vitest'
 
-import { assertResolveOptions, normalizeDialHost, type ResolveOptions } from '../../lib/resolve-options.ts'
 import { HellojsError } from '../../lib/errors.ts'
+import { assertResolveOptions, normalizeDialHost, type ResolveOptions } from '../../lib/resolve-options.ts'
 
 function codeOf(fn: () => void): string | undefined {
 	try {

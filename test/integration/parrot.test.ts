@@ -13,8 +13,8 @@ import request from '../../index.ts'
 import * as profiles from '../../lib/profiles/index.ts'
 import { PEET_HOST } from '../helpers/hosts.ts'
 
-import type { PeetJson } from '../../lib/profiles/from-peet.ts'
 import type { UdpSocket } from '../../lib/h3/udp.ts'
+import type { PeetJson } from '../../lib/profiles/from-peet.ts'
 
 // The four hashes peet.ws reports for whatever it saw on the wire.
 function hashes(body: PeetJson): Record<string, string | undefined> {

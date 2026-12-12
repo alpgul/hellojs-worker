@@ -88,19 +88,26 @@ const KEY_TYPES: Record<SignatureSpec['type'], string[]> = {
 	'rsa-pkcs1': ['rsa'],
 	'rsa-pss': ['rsa'],
 	ecdsa: ['ec'],
-	eddsa: ['ed25519', 'ed448'],
+	eddsa: ['ed25519', 'ed448']
 }
 
 // 'SHA-256' (OID tables) and 'sha256' (TLS naming) both mean createVerify's 'sha256'.
 function normHash(hash?: string | null): string | null {
-	return hash ? String(hash).toLowerCase().replace(/^sha-?/, 'sha') : null
+	return hash
+		? String(hash)
+				.toLowerCase()
+				.replace(/^sha-?/, 'sha')
+		: null
 }
 
 // SPKI DER -> PEM text. Pure byte formatting, so we never depend on parsing DER back into a key.
 // The body must not keep the wrapping regex's trailing newline: a blank line before the trailer makes
 // OpenSSL's decoder answer "unsupported" instead of loading the key.
 function derToSpkiPem(der: Uint8Array | string): string {
-	const b64 = Buffer.from(der).toString('base64').replaceAll(/(.{1,64})/g, '$1\n').trimEnd()
+	const b64 = Buffer.from(der)
+		.toString('base64')
+		.replaceAll(/(.{1,64})/g, '$1\n')
+		.trimEnd()
 	return `-----BEGIN PUBLIC KEY-----\n${b64}\n-----END PUBLIC KEY-----\n`
 }
 
@@ -109,7 +116,11 @@ function derToSpkiPem(der: Uint8Array | string): string {
 // type we could otherwise see, and both runtimes happily verify an ECDSA signature under an RSA spec —
 // createVerify ignores RSA padding on an EC key instead of rejecting the combination.
 function keyTypeFromPem(pem: string): string | null {
-	try { return crypto.createPublicKey({ key: pem, format: 'pem' }).asymmetricKeyType || null } catch { return null }
+	try {
+		return crypto.createPublicKey({ key: pem, format: 'pem' }).asymmetricKeyType || null
+	} catch {
+		return null
+	}
 }
 
 function keyFromCert(cert: X509Certificate): ResolvedKey {
@@ -143,7 +154,11 @@ function resolveKey(key: KeyMaterial): ResolvedKey {
 		const cacheKey = spkiCacheKey(der)
 		const hit = spkiCacheGet(cacheKey)
 		if (hit) return hit
-		try { cert = new crypto.X509Certificate(der) } catch { cert = null }
+		try {
+			cert = new crypto.X509Certificate(der)
+		} catch {
+			cert = null
+		}
 		let resolved: ResolvedKey
 		if (cert === null) {
 			const pem = derToSpkiPem(der)
@@ -168,13 +183,17 @@ function verifySignature(
 	spec: SignatureSpec | null | undefined,
 	key: KeyMaterial,
 	content: Uint8Array,
-	signature: Uint8Array,
+	signature: Uint8Array
 ): boolean {
 	if (!spec) return false
 	const allowed = KEY_TYPES[spec.type]
 	if (!allowed) return false
 	let pem: string, actual: string | null
-	try { ({ pem, keyType: actual } = resolveKey(key)) } catch { return false }
+	try {
+		;({ pem, keyType: actual } = resolveKey(key))
+	} catch {
+		return false
+	}
 	if (actual && !allowed.includes(actual)) return false
 	try {
 		if (spec.type === 'eddsa') return crypto.verify(null, content, pem, signature) === true
@@ -184,7 +203,7 @@ function verifySignature(
 		if (spec.type === 'rsa-pss') {
 			options.padding = crypto.constants.RSA_PKCS1_PSS_PADDING
 			// TLS 1.3 §4.2.3 fixes the salt at the digest length; callers may override for other padding rules.
-			options.saltLength = spec.saltLength == null ? DIGEST_LEN[hash] : spec.saltLength
+			options.saltLength = spec.saltLength ?? DIGEST_LEN[hash]
 		}
 		return crypto.createVerify(hash).update(content).verify(options, signature) === true
 	} catch {

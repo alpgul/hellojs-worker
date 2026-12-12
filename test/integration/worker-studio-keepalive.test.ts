@@ -13,7 +13,7 @@ async function stats(): Promise<{
 }> {
 	const res = await fetch(`${WORKER_URL}/api/stats`, { signal: AbortSignal.timeout(30_000) })
 	expect(res.status).toBe(200)
-	return (await res.json()) as any
+	return await res.json()
 }
 
 async function requestOnce(): Promise<{ status: number; ok: boolean }> {
@@ -33,7 +33,7 @@ async function requestOnce(): Promise<{ status: number; ok: boolean }> {
 		})
 	})
 	expect(res.status).toBe(200)
-	const body = (await res.json()) as any
+	const body = (await res.json()) as { response?: { status?: number } | null; error?: unknown }
 	return { status: body.response?.status ?? -1, ok: !body.error }
 }
 

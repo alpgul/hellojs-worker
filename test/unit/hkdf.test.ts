@@ -38,6 +38,9 @@ it('sha256/sha384 helpers hash concatenation of arguments', () => {
 	const a = Buffer.from('hello ')
 	const b = Buffer.from('world')
 	const got = HKDF.sha256(a, b)
-	const expected = crypto.createHash('sha256').update(Buffer.concat([a, b])).digest()
+	const expected = crypto
+		.createHash('sha256')
+		.update(Buffer.concat([a, b]))
+		.digest()
 	expect(hex(got)).toBe(hex(expected))
 })

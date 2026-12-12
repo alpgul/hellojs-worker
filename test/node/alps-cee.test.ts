@@ -317,4 +317,3 @@ it('emits each ALPS codepoint once when a capture lists both', () => {
 	expect(ids.filter((id) => id === 0x44cd)).toHaveLength(1)
 	expect(p.offeredAlpsTypes).toStrictEqual([0x4469, 0x44cd])
 })
-

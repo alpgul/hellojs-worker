@@ -3,9 +3,9 @@
 // reuse (and the fallback when a pooled hop went stale) is observable without any network access.
 
 import { execSync } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import * as fs from 'node:fs'
 import * as net from 'node:net'
-import { createSocket } from 'node:dgram'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as tls from 'node:tls'
@@ -13,8 +13,9 @@ import * as tls from 'node:tls'
 import { afterEach, expect, it } from 'vitest'
 
 import request from '../../index.ts'
-import type { FetchInit } from '../../index.ts'
 import { clearProxyPool } from '../../lib/proxy-pool.ts'
+
+import type { FetchInit } from '../../index.ts'
 
 function genServerCert(): { key: Buffer; cert: Buffer } {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hjpk-'))

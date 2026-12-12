@@ -56,12 +56,15 @@ beforeAll(async () => {
 			stream.end(status === 204 ? undefined : body)
 		}
 		switch (p) {
-			case '/s200':
+			case '/s200': {
 				return send(200, 'ok')
-			case '/s201':
+			}
+			case '/s201': {
 				return send(201, 'created')
-			case '/s204':
+			}
+			case '/s204': {
 				return send(204, '')
+			}
 			case '/s103': {
 				// 103 Early Hints is an interim response: informational HEADERS, then the real 200.
 				stream.additionalHeaders({ ':status': 103, link: '</style.css>; rel=preload' })
@@ -73,20 +76,27 @@ beforeAll(async () => {
 				stream.additionalHeaders({ ':status': 100 })
 				return send(201, 'continue-accepted')
 			}
-			case '/e400':
+			case '/e400': {
 				return send(400, 'bad request')
-			case '/e404':
+			}
+			case '/e404': {
 				return send(404, 'not found')
-			case '/e429':
+			}
+			case '/e429': {
 				return send(429, 'rate limited')
-			case '/e500':
+			}
+			case '/e500': {
 				return send(500, 'boom')
-			case '/e503':
+			}
+			case '/e503': {
 				return send(503, 'unavailable')
-			case '/flaky':
+			}
+			case '/flaky': {
 				return n === 1 ? send(503, 'first attempt fails') : send(200, 'second attempt ok')
-			default:
+			}
+			default: {
 				return send(404, 'no route')
+			}
 		}
 	})
 	const port = await listenOnLoopback(server)

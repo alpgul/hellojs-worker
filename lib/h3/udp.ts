@@ -41,7 +41,9 @@ function dgramProvider(): UdpProvider | null {
 	try {
 		if (typeof process === 'undefined' || typeof process.getBuiltinModule !== 'function') return null
 		dgram = process.getBuiltinModule('node:dgram')
-	} catch { return null }
+	} catch {
+		return null
+	}
 	if (!dgram || typeof dgram.createSocket !== 'function') return null
 	// dgram.Socket's overloaded bind()/send() are wider than the subset the seam promises,
 	// and it leaves `destroyed` undeclared.
@@ -49,7 +51,10 @@ function dgramProvider(): UdpProvider | null {
 }
 
 function currentProvider(): UdpProvider | null {
-	if (!resolved) { resolved = true; provider = dgramProvider() }
+	if (!resolved) {
+		resolved = true
+		provider = dgramProvider()
+	}
 	return provider
 }
 
@@ -58,7 +63,9 @@ function setUdpProvider(fn: UdpProvider | null): void {
 	resolved = true
 }
 
-function udpAvailable(): boolean { return !!currentProvider() }
+function udpAvailable(): boolean {
+	return !!currentProvider()
+}
 
 function createSocket(type: UdpFamily = 'udp4'): UdpSocket {
 	const open = currentProvider()

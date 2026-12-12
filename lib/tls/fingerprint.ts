@@ -48,21 +48,28 @@ function parseClientHello(rec: Buffer): ParsedClientHello {
 	if (hs[0] !== 0x01) throw new Error('parseClientHello: not a ClientHello')
 
 	let o = 4
-	const legacyVersion = hs.readUInt16BE(o); o += 2
-	o += 32                                            // random
-	const sidLen = hs[o]; o += 1 + sidLen
-	const csLen = hs.readUInt16BE(o); o += 2
+	const legacyVersion = hs.readUInt16BE(o)
+	o += 2
+	o += 32 // random
+	const sidLen = hs[o]
+	o += 1 + sidLen
+	const csLen = hs.readUInt16BE(o)
+	o += 2
 	const ciphers: number[] = []
 	for (let i = 0; i < csLen; i += 2) ciphers.push(hs.readUInt16BE(o + i))
 	o += csLen
-	const cmLen = hs[o]; o += 1 + cmLen
-	const extsLen = hs.readUInt16BE(o); o += 2
+	const cmLen = hs[o]
+	o += 1 + cmLen
+	const extsLen = hs.readUInt16BE(o)
+	o += 2
 	const extEnd = o + extsLen
-	const extensions: ClientHelloExtension[] = []     // [{ id, body }] in wire order
+	const extensions: ClientHelloExtension[] = [] // [{ id, body }] in wire order
 	const extMap: Record<number, Buffer> = {}
 	while (o < extEnd) {
-		const id = hs.readUInt16BE(o); o += 2
-		const len = hs.readUInt16BE(o); o += 2
+		const id = hs.readUInt16BE(o)
+		o += 2
+		const len = hs.readUInt16BE(o)
+		o += 2
 		const body = hs.subarray(o, o + len)
 		extensions.push({ id, body })
 		extMap[id] = body
@@ -119,15 +126,29 @@ function parseClientHello(rec: Buffer): ParsedClientHello {
 
 	const sni = !!extMap[0]
 
-	return { legacyVersion, chosenVersion, ciphers, extensions, extMap, groups, ecPointFormats, sigalgs, alpnFirst, sni }
+	return {
+		legacyVersion,
+		chosenVersion,
+		ciphers,
+		extensions,
+		extMap,
+		groups,
+		ecPointFormats,
+		sigalgs,
+		alpnFirst,
+		sni
+	}
 }
 
 // JA3 = MD5("version,ciphers,extensions,groups,point_formats"), GREASE excluded.
 function ja3(ch: ParsedClientHello): { str: string; hash: string } {
 	const ver = ch.legacyVersion
-	const ciphers = ch.ciphers.filter(c => !isGrease(c)).join('-')
-	const exts = ch.extensions.filter(e => !isGrease(e.id)).map(e => e.id).join('-')
-	const groups = ch.groups.filter(g => !isGrease(g)).join('-')
+	const ciphers = ch.ciphers.filter((c) => !isGrease(c)).join('-')
+	const exts = ch.extensions
+		.filter((e) => !isGrease(e.id))
+		.map((e) => e.id)
+		.join('-')
+	const groups = ch.groups.filter((g) => !isGrease(g)).join('-')
 	const points = ch.ecPointFormats.join('-')
 	const str = `${ver},${ciphers},${exts},${groups},${points}`
 	// JA3's de-facto spec mandates MD5; this is a client fingerprint, not a security hash.
@@ -137,24 +158,33 @@ function ja3(ch: ParsedClientHello): { str: string; hash: string } {
 // JA4 = "t<ver>d<#ciphers><#extensions><alpn>_<sha256(ciphers-sorted)>:12_<sha256(extensions-sorted-w/o-sni-or-alpn,sig_algs)>:12"
 // Per the FoxIO spec — see the doc linked at the top.
 function ja4(ch: ParsedClientHello): { str: string; ja4_a: string; ja4_b: string; ja4_c: string } {
-	const protoChar = 't'                                   // tcp (we don't run quic from this path)
+	const protoChar = 't' // tcp (we don't run quic from this path)
 	let verCode
 	switch (ch.chosenVersion) {
-		case 0x0304: { verCode = '13'; break
+		case 0x0304: {
+			verCode = '13'
+			break
 		}
-		case 0x0303: { verCode = '12'; break
+		case 0x0303: {
+			verCode = '12'
+			break
 		}
-		case 0x0302: { verCode = '11'; break
+		case 0x0302: {
+			verCode = '11'
+			break
 		}
-		case 0x0301: { verCode = '10'; break
+		case 0x0301: {
+			verCode = '10'
+			break
 		}
-		default: {     verCode = '00'
+		default: {
+			verCode = '00'
 		}
 	}
 	const sniChar = ch.sni ? 'd' : 'i'
-	const ciphersNoGrease = ch.ciphers.filter(c => !isGrease(c))
+	const ciphersNoGrease = ch.ciphers.filter((c) => !isGrease(c))
 	const cipherCount = String(ciphersNoGrease.length).padStart(2, '0')
-	const extsNoGrease = ch.extensions.filter(e => !isGrease(e.id)).map(e => e.id)
+	const extsNoGrease = ch.extensions.filter((e) => !isGrease(e.id)).map((e) => e.id)
 	const extCount = String(extsNoGrease.length).padStart(2, '0')
 	let alpnTag = '00'
 	if (ch.alpnFirst && ch.alpnFirst.length >= 1) {
@@ -165,16 +195,26 @@ function ja4(ch: ParsedClientHello): { str: string; ja4_a: string; ja4_b: string
 	const ja4_a = `${protoChar}${verCode}${sniChar}${cipherCount}${extCount}${alpnTag}`
 
 	const cipherHex = (n: number) => n.toString(16).padStart(4, '0')
-	const sortedCiphers = ciphersNoGrease.slice().sort((a, b) => a - b).map(cipherHex).join(',')
+	const sortedCiphers = ciphersNoGrease
+		.slice()
+		.sort((a, b) => a - b)
+		.map(cipherHex)
+		.join(',')
 	const ja4_b = crypto.createHash('sha256').update(sortedCiphers).digest('hex').slice(0, 12)
 
 	// JA4_c: extensions sorted, EXCLUDING SNI (0) and ALPN (16). Then a comma, then the
 	// signature_algorithms list IN WIRE ORDER.
-	const extsForC = extsNoGrease.filter(id => id !== 0 && id !== 16).slice().sort((a, b) => a - b).map(cipherHex)
+	const extsForC = extsNoGrease
+		.filter((id) => id !== 0 && id !== 16)
+		.slice()
+		.sort((a, b) => a - b)
+		.map(cipherHex)
 	const sigPart = ch.sigalgs.map(cipherHex).join(',')
-	const ja4_c = crypto.createHash('sha256')
+	const ja4_c = crypto
+		.createHash('sha256')
 		.update(`${extsForC.join(',')}_${sigPart}`)
-		.digest('hex').slice(0, 12)
+		.digest('hex')
+		.slice(0, 12)
 
 	return { str: `${ja4_a}_${ja4_b}_${ja4_c}`, ja4_a, ja4_b, ja4_c }
 }

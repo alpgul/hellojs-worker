@@ -18,7 +18,6 @@
 import { URL } from 'node:url'
 import * as zlib from 'node:zlib'
 
-import { assertResolveOptions, normalizeDialHost, type ResolveOptions } from './resolve-options.ts'
 import {
 	authorizedAltsvcOrigin,
 	forgetAltSvc,
@@ -44,6 +43,7 @@ import * as pool from './pool.ts'
 import * as profileRegistry from './profiles/index.ts'
 import { blockedTargetError, isDisallowedTarget, rerouteProxy, resolveAutoProxy } from './proxy-route.ts'
 import { proxyKeyOf, recordProxyOutcome } from './proxy-store.ts'
+import { assertResolveOptions, normalizeDialHost, type ResolveOptions } from './resolve-options.ts'
 import { startProgressiveResponse, type ProgressiveStream } from './response-stream.ts'
 import { planRoute } from './route.ts'
 import { statusTextFor } from './status-text.ts'

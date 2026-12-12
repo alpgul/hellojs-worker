@@ -17,7 +17,9 @@ it('h1: no caller Host -> exactly one Host from the URL', () => {
 
 it('h1: caller-supplied host does not duplicate, and overrides', () => {
 	for (const key of ['host', 'Host', 'HOST']) {
-		const lines = hostLines(buildH1Headers({ host: 'real.example', userHeaders: { [key]: 'override.example' }, profile: null }))
+		const lines = hostLines(
+			buildH1Headers({ host: 'real.example', userHeaders: { [key]: 'override.example' }, profile: null })
+		)
 		expect(lines.length, `expected one Host line for caller key ${key}, got ${JSON.stringify(lines)}`).toBe(1)
 		expect(lines[0]).toBe('Host: override.example')
 	}
@@ -36,7 +38,13 @@ it('h2: no caller host -> :authority from the URL, no regular host header', () =
 
 it('h2: caller-supplied host overrides :authority and is not emitted as a regular header', () => {
 	for (const key of ['host', 'Host', 'HOST']) {
-		const h = buildH2Headers({ method: 'GET', host: 'real.example', path: '/', userHeaders: { [key]: 'override.example' }, profile: null })
+		const h = buildH2Headers({
+			method: 'GET',
+			host: 'real.example',
+			path: '/',
+			userHeaders: { [key]: 'override.example' },
+			profile: null
+		})
 		expect(h[':authority'], `:authority should reflect caller ${key}`).toBe('override.example')
 		expect(h.host, `no regular host header should leak for caller ${key}`).toBeUndefined()
 	}

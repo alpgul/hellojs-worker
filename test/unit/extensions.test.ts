@@ -76,16 +76,16 @@ it('signature_algorithms_cert (50): throws without raw or sigalgs', () => {
 })
 
 it('supported_groups (10): useGrease=true prepends GREASE codepoint', () => {
-	const ext = CreateSupportedGroupsExtension(0xAA, [0x001d, 0x0017])
+	const ext = CreateSupportedGroupsExtension(0xaa, [0x001d, 0x0017])
 	// hdr(2) + extLen(2) + listLen(2) + entries(3*2=6)
 	expect(ext.length).toBe(12)
-	expect(ext.readUInt16BE(6)).toBe(0xAAAA) // GREASE
+	expect(ext.readUInt16BE(6)).toBe(0xaaaa) // GREASE
 	expect(ext.readUInt16BE(8)).toBe(0x001d)
 	expect(ext.readUInt16BE(10)).toBe(0x0017)
 })
 
 it('supported_groups (10): useGrease=false omits GREASE', () => {
-	const ext = CreateSupportedGroupsExtension(0xAA, [0x001d, 0x0017], { useGrease: false })
+	const ext = CreateSupportedGroupsExtension(0xaa, [0x001d, 0x0017], { useGrease: false })
 	// hdr(2) + extLen(2) + listLen(2) + entries(2*2=4)
 	expect(ext.length).toBe(10)
 	expect(ext.readUInt16BE(6)).toBe(0x001d)
@@ -93,15 +93,15 @@ it('supported_groups (10): useGrease=false omits GREASE', () => {
 })
 
 it('supported_versions (43): useGrease=true prepends GREASE codepoint', () => {
-	const ext = CreateSupportedVersionsExtension(0xBB, [0x0304, 0x0303])
+	const ext = CreateSupportedVersionsExtension(0xbb, [0x0304, 0x0303])
 	// hdr(2) + extLen(2) + listLen(1) + entries(3*2=6)
 	expect(ext.length).toBe(11)
-	expect(ext.readUInt16BE(5)).toBe(0xBBBB)
+	expect(ext.readUInt16BE(5)).toBe(0xbbbb)
 	expect(ext.readUInt16BE(7)).toBe(0x0304)
 })
 
 it('supported_versions (43): useGrease=false emits only the requested versions', () => {
-	const ext = CreateSupportedVersionsExtension(0xBB, [0x0303], { useGrease: false })
+	const ext = CreateSupportedVersionsExtension(0xbb, [0x0303], { useGrease: false })
 	// hdr(2) + extLen(2) + listLen(1) + entries(1*2=2)
 	expect(ext.length).toBe(7)
 	expect(ext.readUInt16BE(5)).toBe(0x0303)
@@ -109,7 +109,9 @@ it('supported_versions (43): useGrease=false emits only the requested versions',
 
 it('pickGreaseTriple: values are valid GREASE bytes and pairwise distinct', () => {
 	// The triple stores the 0x?a byte; the wire value is that byte doubled (0x?a?a).
-	const allowed = new Set([0x0a, 0x1a, 0x2a, 0x3a, 0x4a, 0x5a, 0x6a, 0x7a, 0x8a, 0x9a, 0xaa, 0xba, 0xca, 0xda, 0xea, 0xfa])
+	const allowed = new Set([
+		0x0a, 0x1a, 0x2a, 0x3a, 0x4a, 0x5a, 0x6a, 0x7a, 0x8a, 0x9a, 0xaa, 0xba, 0xca, 0xda, 0xea, 0xfa
+	])
 	for (let i = 0; i < 2_000; i++) {
 		const { a, b, c } = pickGreaseTriple()
 		for (const v of [a, b, c]) expect(allowed.has(v), `0x${v.toString(16)} is a GREASE byte`).toBe(true)
