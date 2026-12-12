@@ -87,15 +87,12 @@ function summarizeConn(conn: ConnLike | null | undefined): ConnSummary | null {
 	const groupCode = tls?.server?.serverKShare?.group ?? null
 
 	// TLS 1.2 carries its state on the handshake object, not on tls.server.
-	const protocolName = versionCode != null
-		? PROTOCOL_NAMES[versionCode] || `0x${versionCode.toString(16)}`
-		: tls12 ? 'TLS 1.2' : null
-	const cipherName = cipherCode != null
-		? CIPHER_NAMES[cipherCode] || `0x${cipherCode.toString(16)}`
-		: tls12?.cipher?.name || null
-	const groupName = groupCode != null
-		? GROUP_NAMES[groupCode] || `0x${groupCode.toString(16)}`
-		: tls12?.ecdheCurve?.node || null
+	const protocolName =
+		versionCode != null ? PROTOCOL_NAMES[versionCode] || `0x${versionCode.toString(16)}` : tls12 ? 'TLS 1.2' : null
+	const cipherName =
+		cipherCode != null ? CIPHER_NAMES[cipherCode] || `0x${cipherCode.toString(16)}` : tls12?.cipher?.name || null
+	const groupName =
+		groupCode != null ? GROUP_NAMES[groupCode] || `0x${groupCode.toString(16)}` : tls12?.ecdheCurve?.node || null
 
 	// Leaf cert (best-effort — we only try to parse if we have chain bytes).
 	let cert: CertSummary | null = null
@@ -120,7 +117,9 @@ function summarizeConn(conn: ConnLike | null | undefined): ConnSummary | null {
 				sanList,
 				fingerprint256: x.fingerprint256
 			}
-		} catch { /* leave cert null */ }
+		} catch {
+			/* leave cert null */
+		}
 	}
 
 	return {

@@ -12,9 +12,9 @@ import * as path from 'node:path'
 import { expect, it } from 'vitest'
 
 import request from '../../index.ts'
-import type { FetchInit } from '../../index.ts'
 import { listenOnLoopback } from '../helpers/tcp.ts'
 
+import type { FetchInit } from '../../index.ts'
 import type { Server as NetServer } from 'node:net'
 
 const req = (url: string, init: FetchInit = {}) => request(url, { verifyTLS: false, ...init })

@@ -248,6 +248,7 @@ async function smoke(): Promise<void> {
 	void textBody
 	void formBody
 	// @ts-expect-error PerPhaseTimeouts was removed with the public timeout options
+	// eslint-disable-next-line @typescript-eslint/consistent-type-imports -- the removed export must be referenced inline to prove it is gone
 	const ts = {} as import('@unreleased/hellojs').PerPhaseTimeouts
 	void ts
 

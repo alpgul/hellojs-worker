@@ -291,7 +291,8 @@ it('a profile with only headers falls back to that set for every kind', () => {
 	})
 	expect(h['user-agent']).toBe(firefox.headers!['user-agent'])
 	// Empty placeholders (e.g. Sec-Fetch-User) are omitted until the caller fills them.
-	const expected = Object.keys(firefox.headers!).filter((k) => firefox.headers![k] !== '')
+	const firefoxHeaders = firefox.headers as Record<string, string>
+	const expected = Object.keys(firefoxHeaders).filter((k) => firefoxHeaders[k] !== '')
 	expect(Object.keys(h).slice(4)).toStrictEqual(expected)
 
 	const activated = buildH2Headers({

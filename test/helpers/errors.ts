@@ -9,7 +9,10 @@ import { expect } from 'vitest'
 import type { HellojsError } from '../../lib/errors.ts'
 
 async function rejection(promise: Promise<unknown>): Promise<HellojsError> {
-	return promise.then(() => expect.unreachable('expected the promise to reject'), (error) => error as HellojsError)
+	return promise.then(
+		() => expect.unreachable('expected the promise to reject'),
+		(error) => error as HellojsError
+	)
 }
 
 export { rejection }

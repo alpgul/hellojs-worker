@@ -48,8 +48,8 @@ import { getSessionTicket, storeSessionTicket, pskBinder, type SessionTicket } f
 import { TLS12Handshake } from './tls12.ts'
 import { deriveX25519SharedSecret } from './x25519.ts'
 
-import type { ParsedOcspResponse } from './ocsp.ts'
 import type { Profile } from '../profiles/types.ts'
+import type { ParsedOcspResponse } from './ocsp.ts'
 
 const log = logFactory('[tls]')
 

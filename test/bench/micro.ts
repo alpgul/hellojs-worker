@@ -9,11 +9,11 @@
 import { hrtime } from 'node:process'
 
 import { parseSetCookie } from '../../lib/cookies.ts'
-import { buildH1Headers, buildH2Headers, mergeProfileHeaders } from '../../lib/headers.ts'
 import { DynamicTable as HpackTable, decode as hpackDecode, encode as hpackEncode } from '../../lib/h2/hpack.ts'
 import { decode as huffmanDecode, encode as huffmanEncode } from '../../lib/h3/huffman.ts'
 import { decodeHeaders as qpackDecode, encodeHeaders as qpackEncode, findStatic } from '../../lib/h3/qpack.ts'
 import { decode as varintDecode, encode as varintEncode } from '../../lib/h3/varint.ts'
+import { buildH1Headers, buildH2Headers, mergeProfileHeaders } from '../../lib/headers.ts'
 import * as profiles from '../../lib/profiles/index.ts'
 
 const FILTER = process.env.MICRO_FILTER ?? ''

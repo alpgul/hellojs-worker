@@ -82,6 +82,6 @@ describe('binary downloads — no content-encoding, raw bytes preserved', () => 
 		expect(buf.length).toBeGreaterThan(1000)
 		// JPEG starts with the SOI marker and ends with the EOI marker.
 		expect([buf[0], buf[1], buf[2]]).toEqual([0xff, 0xd8, 0xff])
-		expect([buf[buf.length - 2], buf[buf.length - 1]]).toEqual([0xff, 0xd9])
+		expect([buf.at(-2), buf.at(-1)]).toEqual([0xff, 0xd9])
 	})
 })

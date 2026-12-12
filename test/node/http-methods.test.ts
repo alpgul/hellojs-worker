@@ -5,18 +5,18 @@
 // Each case asserts two things: (1) the server observed the right request line/method, and
 // (2) the client surfaced the right status/body shape. HEAD is checked for the no-body contract.
 
+import { execSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as http2 from 'node:http2'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { execSync } from 'node:child_process'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import request from '../../index.ts'
-import type { FetchInit } from '../../index.ts'
 import { listenOnLoopback } from '../helpers/tcp.ts'
 
+import type { FetchInit } from '../../index.ts'
 import type { IncomingHttpHeaders } from 'node:http2'
 
 function genServerCert(): { key: Buffer; cert: Buffer } {

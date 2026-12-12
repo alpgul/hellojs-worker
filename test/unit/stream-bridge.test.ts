@@ -19,7 +19,10 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
 	const size = chunks.reduce((n, c) => n + c.length, 0)
 	const out = new Uint8Array(size)
 	let off = 0
-	for (const c of chunks) { out.set(c, off); off += c.length }
+	for (const c of chunks) {
+		out.set(c, off)
+		off += c.length
+	}
 	return new TextDecoder().decode(out)
 }
 
@@ -61,7 +64,9 @@ describe('nodeToWebStream', () => {
 	it('runs the onPull hook when the consumer asks for more data', async () => {
 		const src = new PassThrough()
 		let pulls = 0
-		const web = nodeToWebStream(src, undefined, () => { pulls++ })
+		const web = nodeToWebStream(src, undefined, () => {
+			pulls++
+		})
 		src.end('hello')
 		expect(await readAll(web)).toBe('hello')
 		expect(pulls).toBeGreaterThan(0)

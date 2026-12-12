@@ -18,16 +18,21 @@ interface TlsProbe {
 	err?: string
 }
 
-function probeTls(host: string, opts: { port?: number; timeoutMs?: number; tlsOpts?: TLSOptions } = {}): Promise<TlsProbe> {
+function probeTls(
+	host: string,
+	opts: { port?: number; timeoutMs?: number; tlsOpts?: TLSOptions } = {}
+): Promise<TlsProbe> {
 	const { port = 443, timeoutMs = 15_000, tlsOpts = {} } = opts
 	return new Promise((resolve) => {
 		const tls = new TLS(host, port, null, tlsOpts)
 		const finish = (alpn: string) => {
 			clearTimeout(timer)
 			const isTls12 = !!tls.tls12
-			const group = isTls12 ? 'n/a(1.2)' : tls.server.serverKShare
-				? `0x${tls.server.serverKShare.group.toString(16)}`
-				: 'n/a'
+			const group = isTls12
+				? 'n/a(1.2)'
+				: tls.server.serverKShare
+					? `0x${tls.server.serverKShare.group.toString(16)}`
+					: 'n/a'
 			tls.h2Session?.close()
 			tls.socket?.destroy()
 			resolve({
@@ -36,7 +41,7 @@ function probeTls(host: string, opts: { port?: number; timeoutMs?: number; tlsOp
 				alpn,
 				group,
 				cipher: `0x${tls.server.cipherSuite.toString(16)}`,
-				version: isTls12 ? '1.2' : '1.3',
+				version: isTls12 ? '1.2' : '1.3'
 			})
 		}
 		const fail = (err: string) => {

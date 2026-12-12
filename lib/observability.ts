@@ -31,13 +31,19 @@ class ObservabilityEmitter extends EventEmitter {
 		this.setMaxListeners(50)
 	}
 	safeEmit(event: string | symbol, payload: unknown): void {
-		try { super.emit(event, payload) } catch { /* never fail the request because a hook threw */ }
+		try {
+			super.emit(event, payload)
+		} catch {
+			/* never fail the request because a hook threw */
+		}
 	}
 }
 
 const observability = new ObservabilityEmitter()
 
 let _nextId = 1
-function nextRequestId(): number { return _nextId++ }
+function nextRequestId(): number {
+	return _nextId++
+}
 
 export { observability, nextRequestId }

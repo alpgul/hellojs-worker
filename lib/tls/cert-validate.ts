@@ -21,7 +21,6 @@
 import * as crypto from 'node:crypto'
 import * as tls from 'node:tls'
 
-
 import { extractScts } from './sct.ts'
 import { resolveKey, verifySignature as nodeVerify, verifyCertSignature } from './sig-verify.ts'
 
@@ -38,7 +37,7 @@ export interface ChainOk {
 // A chain either terminates in a trusted root or explains why it did not.
 export type ChainResult = { ok: false; reason: string } | ChainOk
 
-let _trustedRoots: X509Certificate[] | null = null   // [{cert: X509Certificate, subject, issuer, fingerprint256}]
+let _trustedRoots: X509Certificate[] | null = null // [{cert: X509Certificate, subject, issuer, fingerprint256}]
 function trustedRoots() {
 	if (_trustedRoots) return _trustedRoots
 	_trustedRoots = []
@@ -46,7 +45,9 @@ function trustedRoots() {
 		try {
 			const c = new crypto.X509Certificate(pem)
 			_trustedRoots.push(c)
-		} catch { /* skip unparseable */ }
+		} catch {
+			/* skip unparseable */
+		}
 	}
 	return _trustedRoots
 }
@@ -124,7 +125,13 @@ function chainCacheGet(key: string, now: number): ChainOk | null {
 	return entry.result
 }
 
-function chainCacheStore(key: string, result: ChainOk, root: X509Certificate, chain: X509Certificate[], now: number): void {
+function chainCacheStore(
+	key: string,
+	result: ChainOk,
+	root: X509Certificate,
+	chain: X509Certificate[],
+	now: number
+): void {
 	chainCache.delete(key)
 	chainCache.set(key, {
 		result,
@@ -147,7 +154,9 @@ function setTrustedRoots(pems?: readonly string[]): void {
 	for (const pem of pems || []) {
 		try {
 			_trustedRoots.push(new crypto.X509Certificate(pem))
-		} catch { /* skip unparseable */ }
+		} catch {
+			/* skip unparseable */
+		}
 	}
 	chainCache.clear()
 }
@@ -174,7 +183,7 @@ function matchHostname(pattern: string, host: string): boolean {
 	if (pattern === host) return true
 	// Wildcard: *.example.com matches foo.example.com but not example.com or foo.bar.example.com
 	if (pattern.startsWith('*.')) {
-		const suffix = pattern.slice(1)   // includes the leading "."
+		const suffix = pattern.slice(1) // includes the leading "."
 		const dot = host.indexOf('.')
 		if (dot < 0) return false
 		const hostSuffix = host.slice(dot)
@@ -188,7 +197,7 @@ function matchHostname(pattern: string, host: string): boolean {
 function validateChain(
 	chainDerOrCerts: Array<Uint8Array | X509Certificate>,
 	hostname: string,
-	opts: { now?: number } = {},
+	opts: { now?: number } = {}
 ): ChainResult {
 	const now = opts.now ?? Date.now()
 	if (chainDerOrCerts.length === 0) return { ok: false, reason: 'empty chain' }
@@ -201,7 +210,7 @@ function validateChain(
 		if (hit) return hit
 	}
 
-	const chain = chainDerOrCerts.map(x => x instanceof crypto.X509Certificate ? x : new crypto.X509Certificate(x))
+	const chain = chainDerOrCerts.map((x) => (x instanceof crypto.X509Certificate ? x : new crypto.X509Certificate(x)))
 	const leaf = chain[0]
 
 	// Validity window
@@ -215,7 +224,10 @@ function validateChain(
 
 	// Hostname match on leaf
 	if (!hostnameMatches(leaf, hostname)) {
-		return { ok: false, reason: `leaf cert does not match hostname "${hostname}" (subjectAltName=${leaf.subjectAltName || '(none)'})` }
+		return {
+			ok: false,
+			reason: `leaf cert does not match hostname "${hostname}" (subjectAltName=${leaf.subjectAltName || '(none)'})`
+		}
 	}
 
 	// Walk the chain bottom-up. At each cert, first try to terminate the path: does the
@@ -232,14 +244,20 @@ function validateChain(
 		// the cheap filter; only the survivors get a signature check.
 		for (const root of roots) {
 			const meta = rootMetaOf(root)
-			if (meta.ca && meta.subject === cert.issuer && verifyCertSignature(cert, root)) { trustedRoot = root; break }
+			if (meta.ca && meta.subject === cert.issuer && verifyCertSignature(cert, root)) {
+				trustedRoot = root
+				break
+			}
 		}
 		if (trustedRoot) break
 		// Also check: if this cert IS a trusted root itself (self-signed + in trust store).
 		if (cert.issuer === cert.subject) {
 			const fingerprint = cert.fingerprint256
-			const match = roots.find(r => rootFingerprint(r) === fingerprint)
-			if (match) { trustedRoot = match; break }
+			const match = roots.find((r) => rootFingerprint(r) === fingerprint)
+			if (match) {
+				trustedRoot = match
+				break
+			}
 		}
 		// Otherwise verify the next cert in chain signed this one (walking up).
 		const parent = chain[i + 1]
@@ -251,15 +269,19 @@ function validateChain(
 		// check, anyone holding an ordinary leaf cert could use its key to sign forged certs for
 		// arbitrary hosts and chain them up to a real root — a complete authentication bypass.
 		if (parent.ca !== true) {
-			return { ok: false, reason: `cert[${i + 1}] is not a CA (basicConstraints CA:TRUE absent); cannot have signed cert[${i}]` }
+			return {
+				ok: false,
+				reason: `cert[${i + 1}] is not a CA (basicConstraints CA:TRUE absent); cannot have signed cert[${i}]`
+			}
 		}
 		if (!verifyCertSignature(cert, parent)) {
 			return { ok: false, reason: `cert[${i}] signature does not verify against cert[${i + 1}].publicKey` }
 		}
 	}
 	if (!trustedRoot) {
-		const top = chain[chain.length - 1]
-		return { ok: false, reason: `chain does not terminate in a trusted root (top issuer="${top.issuer}")` }
+		const top = chain.at(-1)
+		const issuer = top?.issuer ?? '(empty chain)'
+		return { ok: false, reason: `chain does not terminate in a trusted root (top issuer="${issuer}")` }
 	}
 
 	// Best-effort: extract embedded SCT(s) for downstream policy inspection. We don't enforce
@@ -268,11 +290,17 @@ function validateChain(
 	let scts: CertificateTimestamp[] = []
 	try {
 		scts = extractScts(Buffer.from(leaf.raw))
-	} catch { /* parse failure is non-fatal */ }
+	} catch {
+		/* parse failure is non-fatal */
+	}
 
 	// The TLS 1.3 CertificateVerify for this same handshake asks for this leaf as raw DER; warm the
 	// key cache from the certificate already parsed here so it is not parsed a second time.
-	try { resolveKey(leaf) } catch { /* best effort */ }
+	try {
+		resolveKey(leaf)
+	} catch {
+		/* best effort */
+	}
 
 	const result: ChainOk = { ok: true, root: trustedRoot.subject, scts }
 	if (cacheKey) chainCacheStore(cacheKey, result, trustedRoot, chain, now)
@@ -286,17 +314,17 @@ const SIG_SCHEMES: Record<number, SignatureSpec> = {
 	0x0401: { type: 'rsa-pkcs1', hash: 'sha256' },
 	0x0501: { type: 'rsa-pkcs1', hash: 'sha384' },
 	0x0601: { type: 'rsa-pkcs1', hash: 'sha512' },
-	0x0804: { type: 'rsa-pss', hash: 'sha256' },   // rsa_pss_rsae_sha256
-	0x0805: { type: 'rsa-pss', hash: 'sha384' },   // rsa_pss_rsae_sha384
-	0x0806: { type: 'rsa-pss', hash: 'sha512' },   // rsa_pss_rsae_sha512
-	0x0809: { type: 'rsa-pss', hash: 'sha256' },   // rsa_pss_pss_sha256
-	0x080a: { type: 'rsa-pss', hash: 'sha384' },   // rsa_pss_pss_sha384
-	0x080b: { type: 'rsa-pss', hash: 'sha512' },   // rsa_pss_pss_sha512
-	0x0403: { type: 'ecdsa', hash: 'sha256' },     // ecdsa_secp256r1_sha256
-	0x0503: { type: 'ecdsa', hash: 'sha384' },     // ecdsa_secp384r1_sha384
-	0x0603: { type: 'ecdsa', hash: 'sha512' },     // ecdsa_secp521r1_sha512
-	0x0807: { type: 'eddsa', hash: null },         // ed25519
-	0x0808: { type: 'eddsa', hash: null },         // ed448
+	0x0804: { type: 'rsa-pss', hash: 'sha256' }, // rsa_pss_rsae_sha256
+	0x0805: { type: 'rsa-pss', hash: 'sha384' }, // rsa_pss_rsae_sha384
+	0x0806: { type: 'rsa-pss', hash: 'sha512' }, // rsa_pss_rsae_sha512
+	0x0809: { type: 'rsa-pss', hash: 'sha256' }, // rsa_pss_pss_sha256
+	0x080a: { type: 'rsa-pss', hash: 'sha384' }, // rsa_pss_pss_sha384
+	0x080b: { type: 'rsa-pss', hash: 'sha512' }, // rsa_pss_pss_sha512
+	0x0403: { type: 'ecdsa', hash: 'sha256' }, // ecdsa_secp256r1_sha256
+	0x0503: { type: 'ecdsa', hash: 'sha384' }, // ecdsa_secp384r1_sha384
+	0x0603: { type: 'ecdsa', hash: 'sha512' }, // ecdsa_secp521r1_sha512
+	0x0807: { type: 'eddsa', hash: null }, // ed25519
+	0x0808: { type: 'eddsa', hash: null } // ed448
 }
 
 // 'sha256' (our profile/TLS naming) is already what node:crypto's createVerify wants; sig-verify
@@ -325,8 +353,19 @@ export interface CertVerifyInput {
 	context?: string
 }
 
-function verifyCertVerify({ scheme, signature, leaf, transcriptHash, context = 'TLS 1.3, server CertificateVerify' }: CertVerifyInput): boolean {
-	const content = Buffer.concat([Buffer.alloc(64, 0x20), Buffer.from(context, 'ascii'), Buffer.from([0x00]), transcriptHash])
+function verifyCertVerify({
+	scheme,
+	signature,
+	leaf,
+	transcriptHash,
+	context = 'TLS 1.3, server CertificateVerify'
+}: CertVerifyInput): boolean {
+	const content = Buffer.concat([
+		Buffer.alloc(64, 0x20),
+		Buffer.from(context, 'ascii'),
+		Buffer.from([0x00]),
+		transcriptHash
+	])
 	return verifySignature(scheme, leaf, content, signature)
 }
 
@@ -337,22 +376,34 @@ function parseCertificateList(body: Buffer): Buffer[] {
 	const certs: Buffer[] = []
 	let p = 0
 	if (body.length < 4) throw new Error('certificate message too short')
-	const ctxLen = body[p++]; p += ctxLen
+	const ctxLen = body[p++]
+	p += ctxLen
 	if (p + 3 > body.length) throw new Error('truncated CertificateList length')
-	const listLen = (body[p] << 16) | (body[p + 1] << 8) | body[p + 2]; p += 3
+	const listLen = (body[p] << 16) | (body[p + 1] << 8) | body[p + 2]
+	p += 3
 	const end = p + listLen
 	if (end > body.length) throw new Error('CertificateList length exceeds message')
 	while (p < end) {
 		if (p + 3 > end) throw new Error('truncated certificate entry length')
-		const clen = (body[p] << 16) | (body[p + 1] << 8) | body[p + 2]; p += 3
+		const clen = (body[p] << 16) | (body[p + 1] << 8) | body[p + 2]
+		p += 3
 		if (p + clen > end) throw new Error('certificate entry length exceeds list')
 		certs.push(body.subarray(p, p + clen))
 		p += clen
 		if (p + 2 > end) throw new Error('truncated certificate extensions length')
-		const eLen = (body[p] << 8) | body[p + 1]; p += 2 + eLen
+		const eLen = (body[p] << 8) | body[p + 1]
+		p += 2 + eLen
 	}
 	if (certs.length === 0) throw new Error('empty CertificateList')
 	return certs
 }
 
-export { validateChain, hostnameMatches, trustedRoots, setTrustedRoots, verifyCertVerify, verifySignature, parseCertificateList }
+export {
+	validateChain,
+	hostnameMatches,
+	trustedRoots,
+	setTrustedRoots,
+	verifyCertVerify,
+	verifySignature,
+	parseCertificateList
+}

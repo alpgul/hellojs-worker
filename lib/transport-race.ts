@@ -124,11 +124,9 @@ export function connectWithTransport(
 		const onFailure = (kind: 'quic' | 'tcp', err: unknown) => {
 			if (settled) return
 			errors[kind] = err
-			if (kind === 'quic') {
-				// A failed handshake means this origin's cached h3 entry is stale. TCP is already
-				// racing, so there is nothing to start here.
-				if (origin && !opts.signal?.aborted) markAltSvcBroken(origin, 'h3')
-			}
+			// A failed handshake means this origin's cached h3 entry is stale. TCP is already
+			// racing, so there is nothing to start here.
+			if (kind === 'quic' && origin && !opts.signal?.aborted) markAltSvcBroken(origin, 'h3')
 			if (errors.quic !== undefined && errors.tcp !== undefined) {
 				settled = true
 				cleanup()

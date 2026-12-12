@@ -30,19 +30,25 @@ it('_profileNeedsMlkem: TLS-1.2-only supportedVersions → false', () => {
 })
 
 it('_profileNeedsMlkem: extensionOrder without id 51 → false', () => {
-	expect(withProfile({
-		extensionOrder: [{ id: 0 }, { id: 10 }, { id: 43 }],
-	})).toBe(false)
+	expect(
+		withProfile({
+			extensionOrder: [{ id: 0 }, { id: 10 }, { id: 43 }]
+		})
+	).toBe(false)
 })
 
 it('_profileNeedsMlkem: extensionOrder with id 51 → true', () => {
-	expect(withProfile({
-		extensionOrder: [{ id: 0 }, { id: 51 }, { id: 43 }],
-	})).toBe(true)
+	expect(
+		withProfile({
+			extensionOrder: [{ id: 0 }, { id: 51 }, { id: 43 }]
+		})
+	).toBe(true)
 })
 
 it('_profileNeedsMlkem: GREASE markers in extensionOrder are skipped', () => {
-	expect(withProfile({
-		extensionOrder: [{ grease: true }, { id: 0 }, { id: 10 }],
-	})).toBe(false)
+	expect(
+		withProfile({
+			extensionOrder: [{ grease: true }, { id: 0 }, { id: 10 }]
+		})
+	).toBe(false)
 })

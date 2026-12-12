@@ -485,7 +485,7 @@ class H2Session extends EventEmitter {
 		this._clearKeepalive()
 		const e: H2Error = new Error(`h2 connection error: ${err.message}`)
 		e.code = err.code || 'EH2PROTOCOL'
-		for (const s of [...this.streams.values()]) {
+		for (const s of Array.from(this.streams.values())) {
 			s.closed = true
 			try {
 				s.emit('error', e)
@@ -536,7 +536,7 @@ class H2Session extends EventEmitter {
 	// a limit the peer has not acknowledged yet.
 	_resumeBlockedStreams(delta: number): void {
 		if (delta <= 0) return
-		for (const s of [...this.streams.values()]) if (s._pendingLen > 0) s._pump()
+		for (const s of Array.from(this.streams.values())) if (s._pendingLen > 0) s._pump()
 	}
 
 	_dispatch(f: frame.Frame): void {
@@ -696,7 +696,7 @@ class H2Session extends EventEmitter {
 			const dflt = profPri.priority || { weight: 256, exclusive: true, parent: 0 }
 			const weight = ((opts.weight ?? dflt.weight ?? 256) - 1) & 0xff
 			const parent = (opts.parent ?? dflt.parent ?? 0) >>> 0
-			const excBool = opts.exclusive != null ? opts.exclusive : dflt.exclusive
+			const excBool = opts.exclusive ?? dflt.exclusive
 			const exclusive = excBool ? 0x80000000 : 0
 			const pri = Buffer.alloc(5)
 			pri.writeUInt32BE((parent | exclusive) >>> 0, 0)

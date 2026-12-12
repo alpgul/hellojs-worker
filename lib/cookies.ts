@@ -109,7 +109,7 @@ class Jar {
 	constructor(opts: JarOptions = {}) {
 		// cookies: array of { name, value, domain, path, secure, httponly, samesite, expiresAt, hostOnly, creation }
 		this.cookies = []
-		this.maxCookies = opts.maxCookies ?? 3000   // RFC 6265bis suggests 3000 total
+		this.maxCookies = opts.maxCookies ?? 3000 // RFC 6265bis suggests 3000 total
 		this.publicSuffixList = null
 	}
 
@@ -132,9 +132,16 @@ class Jar {
 		const arr = Array.isArray(setCookieValue) ? setCookieValue : [setCookieValue]
 		// Caller may pass a full URL or just a host string. Try to URL-parse first.
 		let u: URL | null
-		try { u = typeof requestUrlOrHost === 'string' && requestUrlOrHost.includes('://') ? new URL(requestUrlOrHost) : null } catch { u = null }
-		const reqHost = (u ? u.hostname : (requestUrlOrHost.split(':')[0] || '')).toLowerCase()
-		const reqPath = u ? (u.pathname || '/') : '/'
+		try {
+			u =
+				typeof requestUrlOrHost === 'string' && requestUrlOrHost.includes('://')
+					? new URL(requestUrlOrHost)
+					: null
+		} catch {
+			u = null
+		}
+		const reqHost = (u ? u.hostname : requestUrlOrHost.split(':')[0] || '').toLowerCase()
+		const reqPath = u ? u.pathname || '/' : '/'
 		const reqScheme = u ? u.protocol.replace(':', '') : 'https'
 		const now = Date.now()
 
@@ -152,9 +159,8 @@ class Jar {
 				// Reject public-suffix domains (e.g. ".co.uk") to prevent supercookies.
 				if (this._isPublicSuffix(domain)) continue
 			}
-			const path = parsed.attrs.path && parsed.attrs.path.startsWith('/')
-				? parsed.attrs.path
-				: defaultPath(reqPath)
+			const path =
+				parsed.attrs.path && parsed.attrs.path.startsWith('/') ? parsed.attrs.path : defaultPath(reqPath)
 			const secure = 'secure' in parsed.attrs
 			const httponly = 'httponly' in parsed.attrs
 			const samesite = (parsed.attrs.samesite || '').toLowerCase() || null
@@ -163,7 +169,7 @@ class Jar {
 			let expiresAt: number | null = null
 			if (parsed.attrs['max-age']) {
 				const n = Number.parseInt(parsed.attrs['max-age'], 10)
-				if (!Number.isNaN(n)) expiresAt = n <= 0 ? 0 : (now + n * 1000)
+				if (!Number.isNaN(n)) expiresAt = n <= 0 ? 0 : now + n * 1000
 			} else if (parsed.attrs.expires) {
 				const t = Date.parse(parsed.attrs.expires)
 				if (!Number.isNaN(t)) expiresAt = t
@@ -174,12 +180,18 @@ class Jar {
 			if (secure && reqScheme !== 'https') continue
 
 			// Replace any existing cookie with same (name, domain, path).
-			const idx = this.cookies.findIndex(c =>
-				c.name === parsed.name && c.domain === domain && c.path === path
-			)
+			const idx = this.cookies.findIndex((c) => c.name === parsed.name && c.domain === domain && c.path === path)
 			const entry: Cookie = {
-				name: parsed.name, value: parsed.value, domain, path, secure, httponly,
-				samesite, expiresAt, hostOnly, creation: idx >= 0 ? this.cookies[idx].creation : now,
+				name: parsed.name,
+				value: parsed.value,
+				domain,
+				path,
+				secure,
+				httponly,
+				samesite,
+				expiresAt,
+				hostOnly,
+				creation: idx >= 0 ? this.cookies[idx].creation : now
 			}
 			// Cookie is being deleted (Max-Age=0 or Expires in the past).
 			if (expiresAt !== null && expiresAt <= now) {
@@ -200,9 +212,16 @@ class Jar {
 
 	getCookies(requestUrlOrHost: string): Cookie[] {
 		let u: URL | null
-		try { u = typeof requestUrlOrHost === 'string' && requestUrlOrHost.includes('://') ? new URL(requestUrlOrHost) : null } catch { u = null }
-		const host = (u ? u.hostname : (requestUrlOrHost.split(':')[0] || '')).toLowerCase()
-		const path = u ? (u.pathname || '/') : '/'
+		try {
+			u =
+				typeof requestUrlOrHost === 'string' && requestUrlOrHost.includes('://')
+					? new URL(requestUrlOrHost)
+					: null
+		} catch {
+			u = null
+		}
+		const host = (u ? u.hostname : requestUrlOrHost.split(':')[0] || '').toLowerCase()
+		const path = u ? u.pathname || '/' : '/'
 		const scheme = u ? u.protocol.replace(':', '') : 'https'
 		const now = Date.now()
 
@@ -210,8 +229,11 @@ class Jar {
 		for (const c of this.cookies) {
 			if (c.expiresAt !== null && c.expiresAt <= now) continue
 			if (c.secure && scheme !== 'https') continue
-			if (c.hostOnly) { if (host !== c.domain) continue }
-			else { if (!domainMatch(c.domain, host)) continue }
+			if (c.hostOnly) {
+				if (host !== c.domain) continue
+			} else {
+				if (!domainMatch(c.domain, host)) continue
+			}
 			if (!pathMatch(c.path, path)) continue
 			out.push(c)
 		}
@@ -224,13 +246,15 @@ class Jar {
 	}
 
 	getCookieString(requestUrlOrHost: string): string {
-		return this.getCookies(requestUrlOrHost).map(c => `${c.name}=${c.value}`).join('; ')
+		return this.getCookies(requestUrlOrHost)
+			.map((c) => `${c.name}=${c.value}`)
+			.join('; ')
 	}
 
 	// Drop expired cookies. Callers can run this periodically to bound memory.
 	gc(): void {
 		const now = Date.now()
-		this.cookies = this.cookies.filter(c => c.expiresAt === null || c.expiresAt > now)
+		this.cookies = this.cookies.filter((c) => c.expiresAt === null || c.expiresAt > now)
 	}
 }
 

@@ -58,31 +58,55 @@ let currentLevel = resolveInitialLevel()
 let jsonMode = process.env.HELLOJS_LOG_JSON === '1'
 
 function setLevel(level: number | string): void {
-	if (typeof level === 'number') { currentLevel = level; return }
+	if (typeof level === 'number') {
+		currentLevel = level
+		return
+	}
 	const n = LEVELS[String(level).toLowerCase() as LevelName]
 	if (n != null) currentLevel = n
 }
 
-function getLevel(): number { return currentLevel }
+function getLevel(): number {
+	return currentLevel
+}
 
-function setJsonMode(enabled: unknown): void { jsonMode = !!enabled }
-function getJsonMode(): boolean { return jsonMode }
+function setJsonMode(enabled: unknown): void {
+	jsonMode = !!enabled
+}
+function getJsonMode(): boolean {
+	return jsonMode
+}
 
 const ts = (): string => {
 	const d = new Date()
 	const pad = (n: number, w = 2): string => String(n).padStart(w, '0')
-	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+	return (
+		`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
 		`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}:${pad(d.getMilliseconds(), 3)}`
+	)
 }
 
-const colored = (color: string, prefix: string, msg: unknown[]): string => `\x1B[${color}m[${ts()}] ${prefix}${msg.join(' ')}\x1B[0m`
+const colored = (color: string, prefix: string, msg: unknown[]): string =>
+	`\x1B[${color}m[${ts()}] ${prefix}${msg.join(' ')}\x1B[0m`
 
 function jsonLine(level: string, prefix: string, args: unknown[]): string {
 	const rec = {
 		ts: new Date().toISOString(),
 		level,
 		mod: prefix.trim() || null,
-		msg: args.map((x) => typeof x === 'string' ? x : (() => { try { return JSON.stringify(x) } catch { return String(x) } })()).join(' '),
+		msg: args
+			.map((x) =>
+				typeof x === 'string'
+					? x
+					: (() => {
+							try {
+								return JSON.stringify(x)
+							} catch {
+								return String(x)
+							}
+						})()
+			)
+			.join(' ')
 	}
 	return JSON.stringify(rec)
 }
@@ -90,20 +114,28 @@ function jsonLine(level: string, prefix: string, args: unknown[]): string {
 const logger = ((prefix = '') => {
 	if (prefix !== '') prefix = `${prefix} `
 
-	const emit = (level: LevelName, color: string, label: string) => (...m: unknown[]): void => {
-		if (currentLevel < LEVELS[level]) return
-		if (jsonMode) console.log(jsonLine(level, prefix, m))
-		else console.log(colored(color, label + prefix, m))
-	}
+	const emit =
+		(level: LevelName, color: string, label: string) =>
+		(...m: unknown[]): void => {
+			if (currentLevel < LEVELS[level]) return
+			if (jsonMode) console.log(jsonLine(level, prefix, m))
+			else console.log(colored(color, label + prefix, m))
+		}
 
 	const log: Logger = {
-		error: (...m) => { emit('error', '31', '')(...m); return false },
+		error: (...m) => {
+			emit('error', '31', '')(...m)
+			return false
+		},
 		warn: emit('warn', '33', ''),
-		success: (...m) => { emit('info', '32', '')(...m); return true },
+		success: (...m) => {
+			emit('info', '32', '')(...m)
+			return true
+		},
 		notify: emit('info', '36', ''),
 		pretty: emit('debug', '35', ''),
 		debug: emit('debug', '1;37;40', '[DEBUG] '),
-		trace: emit('trace', '90', '[TRACE] '),
+		trace: emit('trace', '90', '[TRACE] ')
 	}
 	return log
 }) as LoggerFactory

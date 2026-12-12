@@ -61,7 +61,7 @@ export function buildResponse(input: ResponseInput): Response {
 	const res = new Response(body, {
 		status,
 		statusText: input.statusText ?? statusTextFor(status),
-		headers: toHeaders(input.headers),
+		headers: toHeaders(input.headers)
 	})
 	defineOwn(res, 'url', input.url ?? '')
 	defineOwn(res, 'redirected', input.redirected === true)
@@ -89,7 +89,7 @@ export function createPushStream(): PushStream {
 		},
 		cancel() {
 			closed = true
-		},
+		}
 	})
 	return {
 		stream,
@@ -109,13 +109,21 @@ export function createPushStream(): PushStream {
 		end() {
 			if (closed) return
 			closed = true
-			try { controller.close() } catch { /* already closed */ }
+			try {
+				controller.close()
+			} catch {
+				/* already closed */
+			}
 		},
 		fail(error) {
 			if (closed) return
 			closed = true
-			try { controller.error(error) } catch { /* already closed */ }
-		},
+			try {
+				controller.error(error)
+			} catch {
+				/* already closed */
+			}
+		}
 	}
 }
 
@@ -128,7 +136,7 @@ export function createPushStream(): PushStream {
 export function nodeToWebStream(
 	source: Readable,
 	onCancel?: (reason: unknown) => void,
-	onPull?: () => void,
+	onPull?: () => void
 ): ReadableStream<Uint8Array> {
 	let controller!: ReadableStreamDefaultController<Uint8Array>
 	let closed = false
@@ -136,12 +144,20 @@ export function nodeToWebStream(
 	const finish = () => {
 		if (closed) return
 		closed = true
-		try { controller.close() } catch { /* canceled */ }
+		try {
+			controller.close()
+		} catch {
+			/* canceled */
+		}
 	}
 	const fail = (error: unknown) => {
 		if (closed) return
 		closed = true
-		try { controller.error(error) } catch { /* canceled */ }
+		try {
+			controller.error(error)
+		} catch {
+			/* canceled */
+		}
 	}
 
 	return new ReadableStream<Uint8Array>({
@@ -150,13 +166,19 @@ export function nodeToWebStream(
 			source.on('data', (chunk: Buffer | string) => {
 				if (closed) return
 				try {
-					controller.enqueue(typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk))
+					controller.enqueue(
+						typeof chunk === 'string' ? new TextEncoder().encode(chunk) : new Uint8Array(chunk)
+					)
 				} catch {
 					closed = true
 					return
 				}
 				if ((controller.desiredSize ?? 1) <= 0) {
-					try { source.pause() } catch { /* not a Node stream */ }
+					try {
+						source.pause()
+					} catch {
+						/* not a Node stream */
+					}
 				}
 			})
 			source.on('end', finish)
@@ -164,14 +186,22 @@ export function nodeToWebStream(
 			source.on('error', fail)
 		},
 		pull() {
-			try { source.resume() } catch { /* not a Node stream */ }
+			try {
+				source.resume()
+			} catch {
+				/* not a Node stream */
+			}
 			onPull?.()
 		},
 		cancel(reason) {
 			closed = true
-			try { source.destroy() } catch { /* already closed */ }
+			try {
+				source.destroy()
+			} catch {
+				/* already closed */
+			}
 			onCancel?.(reason)
-		},
+		}
 	})
 }
 
@@ -189,16 +219,21 @@ export function webToNodeStream(source: ReadableStream<Uint8Array>): Readable {
 		async read() {
 			try {
 				const { done, value } = await reader.read()
-				if (done) { this.push(null); return }
+				if (done) {
+					this.push(null)
+					return
+				}
 				this.push(Buffer.from(value))
 			} catch (error) {
 				this.destroy(error as Error)
 			}
 		},
 		destroy(error, callback) {
-			reader.cancel(error).catch(() => { /* already closed */ })
+			reader.cancel(error).catch(() => {
+				/* already closed */
+			})
 			callback(error)
-		},
+		}
 	})
 }
 

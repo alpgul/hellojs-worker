@@ -238,9 +238,9 @@ export function validatePayload(raw: unknown): StudioRequestPayload {
 	const profile = isBlank(p.profile) ? null : String(p.profile)
 	// An unknown kind is ignored so the request falls back to inference.
 	const kind = isRequestKind(p.kind) ? p.kind : null
-	const keepalive = p.keepalive === undefined ? true : Boolean(p.keepalive)
+	const keepalive = p.keepalive === undefined || Boolean(p.keepalive)
 	const redirect = isRedirectMode(p.redirect) ? p.redirect : 'follow'
-	const verifyTLS = p.verifyTLS === undefined ? true : Boolean(p.verifyTLS)
+	const verifyTLS = p.verifyTLS === undefined || Boolean(p.verifyTLS)
 
 	let timeoutMs: number | undefined
 	if (!isBlank(p.timeoutMs)) {
@@ -287,7 +287,7 @@ function normalizeProxyConfig(raw: unknown): ProxyConfig | null {
 		if (p.headers && typeof p.headers === 'object' && !Array.isArray(p.headers)) {
 			config.headers = p.headers as Record<string, string>
 		}
-		config.keepAlive = p.keepAlive === undefined ? true : Boolean(p.keepAlive)
+		config.keepAlive = p.keepAlive === undefined || Boolean(p.keepAlive)
 	}
 	return config
 }
@@ -343,11 +343,13 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 	const proxyMode = proxyConfig?.mode ?? 'direct'
 	const proxy = resolveProxy(proxyConfig, notes)
 	let resolve = normalizeResolve(p.resolve)
-	if (resolve != null && resolve.port !== undefined) {
-		if (!Number.isInteger(resolve.port) || resolve.port < 1 || resolve.port > 65535) {
-			notes.push(`resolve port must be an integer in 1..65535, got ${String(resolve.port)}`)
-			resolve = null
-		}
+	if (
+		resolve != null &&
+		resolve.port !== undefined &&
+		(!Number.isInteger(resolve.port) || resolve.port < 1 || resolve.port > 65535)
+	) {
+		notes.push(`resolve port must be an integer in 1..65535, got ${String(resolve.port)}`)
+		resolve = null
 	}
 
 	const options: RequestOptions = {
@@ -371,7 +373,7 @@ export function buildRequestOptions(p: StudioRequestPayload): {
 		body: p.body ?? null,
 		bodyType: p.bodyType,
 		proxy: proxy ? { mode: proxyMode, url: proxy.url ?? null } : { mode: 'direct', url: null },
-		resolve: resolve,
+		resolve,
 		profile: p.profile ?? DEFAULT_PROFILE,
 		kind: p.kind ?? null,
 		keepalive: p.keepalive ?? true

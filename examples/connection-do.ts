@@ -291,7 +291,7 @@ export class StudioDO extends DurableObject<Env> {
 					url: String(b.url),
 					authorization: (b.authorization as string | null) ?? null,
 					headers: (b.headers as Record<string, string> | null) ?? null,
-					keepAlive: b.keepAlive === undefined ? true : Boolean(b.keepAlive)
+					keepAlive: b.keepAlive === undefined || Boolean(b.keepAlive)
 				})
 				return Response.json({ added, proxies: this.proxyViews() })
 			}
@@ -320,7 +320,7 @@ export class StudioDO extends DurableObject<Env> {
 						url: String(e.url),
 						authorization: (e.authorization as string | null) ?? null,
 						headers: (e.headers as Record<string, string> | null) ?? null,
-						keepAlive: e.keepAlive === undefined ? true : Boolean(e.keepAlive),
+						keepAlive: e.keepAlive === undefined || Boolean(e.keepAlive),
 						success: 0,
 						fail: 0,
 						lastOutcome: null,

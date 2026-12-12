@@ -32,7 +32,10 @@ function codeOf(fn: () => void): string | undefined {
 describe('assertProxyConnectHeaders', () => {
 	it('accepts the schemes the option exists for', () => {
 		for (const value of ['Basic c2FkOnBhc3M=', 'Bearer eyJhbGciOiJIUzI1NiJ9.x.y', '', '   ', null, undefined]) {
-			expect(codeOf(() => assertProxyConnectHeaders(value, null)), JSON.stringify(value)).toBeUndefined()
+			expect(
+				codeOf(() => assertProxyConnectHeaders(value, null)),
+				JSON.stringify(value)
+			).toBeUndefined()
 		}
 	})
 
@@ -44,30 +47,45 @@ describe('assertProxyConnectHeaders', () => {
 			'Bearer\tx',
 			'Bearer ünïcode',
 			'Bearer \u2028sep',
-			'Bearer \u007f',
+			'Bearer \u007F',
 			'Bearer \u0080'
 		]) {
-			expect(codeOf(() => assertProxyConnectHeaders(value, null)), JSON.stringify(value)).toBe('EBADOPTS')
+			expect(
+				codeOf(() => assertProxyConnectHeaders(value, null)),
+				JSON.stringify(value)
+			).toBe('EBADOPTS')
 		}
 	})
 
 	it('rejects proxy.headers values exactly as strictly', () => {
 		expect(codeOf(() => assertProxyConnectHeaders(null, { 'x-a': 'ok' }))).toBeUndefined()
 		for (const value of ['v\r\n\r\nGET /evil', 'v\nY: 1', 'ünïcode', 'v\tx']) {
-			expect(codeOf(() => assertProxyConnectHeaders(null, { 'x-a': value })), JSON.stringify(value)).toBe('EBADOPTS')
+			expect(
+				codeOf(() => assertProxyConnectHeaders(null, { 'x-a': value })),
+				JSON.stringify(value)
+			).toBe('EBADOPTS')
 		}
 	})
 
 	it('rejects field names that are not HTTP tokens', () => {
 		for (const name of ['bad name', '', 'x:y', 'x\r\nY', 'ünïcode-name', 'x;a']) {
-			expect(codeOf(() => assertProxyConnectHeaders(null, { [name]: 'v' })), JSON.stringify(name)).toBe('EBADOPTS')
+			expect(
+				codeOf(() => assertProxyConnectHeaders(null, { [name]: 'v' })),
+				JSON.stringify(name)
+			).toBe('EBADOPTS')
 		}
 	})
 
 	it('rejects names the CONNECT builder owns, in any casing', () => {
 		for (const name of CONNECT_MANAGED) {
-			expect(codeOf(() => assertProxyConnectHeaders(null, { [name]: 'x' })), name).toBe('EBADOPTS')
-			expect(codeOf(() => assertProxyConnectHeaders(null, { [name.toUpperCase()]: 'x' })), name).toBe('EBADOPTS')
+			expect(
+				codeOf(() => assertProxyConnectHeaders(null, { [name]: 'x' })),
+				name
+			).toBe('EBADOPTS')
+			expect(
+				codeOf(() => assertProxyConnectHeaders(null, { [name.toUpperCase()]: 'x' })),
+				name
+			).toBe('EBADOPTS')
 		}
 		// proxy-authorization is routed into the auth slot, so it stays legal.
 		expect(codeOf(() => assertProxyConnectHeaders(null, { 'Proxy-Authorization': 'Bearer x' }))).toBeUndefined()

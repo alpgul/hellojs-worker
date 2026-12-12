@@ -10,12 +10,18 @@ import * as pkt from '../../lib/h3/packet.ts'
 import type { PacketKeys } from '../../lib/h3/keys.ts'
 import type { ParsedPacket } from '../../lib/h3/packet.ts'
 
-const CK: PacketKeys = { key: Buffer.alloc(16, 1), iv: Buffer.alloc(12, 2), hp: Buffer.alloc(16, 3), secret: Buffer.alloc(32) }
+const CK: PacketKeys = {
+	key: Buffer.alloc(16, 1),
+	iv: Buffer.alloc(12, 2),
+	hp: Buffer.alloc(16, 3),
+	secret: Buffer.alloc(32)
+}
 const DST = Buffer.alloc(8, 9)
 
 // The assertions below narrow the discriminated union by hand; a non-1-RTT parse is a real failure.
 function oneRtt(parsed: ParsedPacket | null): ParsedPacket & { kind: '1rtt' } {
-	if (!parsed || parsed.kind !== '1rtt') throw new Error(`expected a 1-RTT packet, got ${parsed ? parsed.kind : 'null'}`)
+	if (!parsed || parsed.kind !== '1rtt')
+		throw new Error(`expected a 1-RTT packet, got ${parsed ? parsed.kind : 'null'}`)
 	return parsed
 }
 
@@ -24,11 +30,20 @@ function oneRtt(parsed: ParsedPacket | null): ParsedPacket & { kind: '1rtt' } {
 // "hp sample must be 16 bytes".
 it('1-RTT PING probe builds despite tiny payload (pads for HP sample)', () => {
 	for (const pnLen of [1, 2, 3, 4]) {
-		const packet = pkt.buildOneRtt({ dstCid: DST, payloadFrames: Buffer.from([0x01]), pn: 5, pnLen, clientKeys: CK })
+		const packet = pkt.buildOneRtt({
+			dstCid: DST,
+			payloadFrames: Buffer.from([0x01]),
+			pn: 5,
+			pnLen,
+			clientKeys: CK
+		})
 		// Round-trip: HP removal + decrypt must recover the PING (padding decodes away).
 		const parsed = oneRtt(pkt.parsePacket(packet, 0, { oneRtt: { server: CK } }, DST.length))
 		const frames = pkt.decodeFrames(parsed.payload)
-		expect(frames.some((f) => f.type === 'ping'), `pnLen=${pnLen} ping survives`).toBe(true)
+		expect(
+			frames.some((f) => f.type === 'ping'),
+			`pnLen=${pnLen} ping survives`
+		).toBe(true)
 	}
 })
 

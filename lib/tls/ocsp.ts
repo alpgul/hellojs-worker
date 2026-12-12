@@ -67,7 +67,7 @@ const OCSP_STATUS: Record<number, string> = {
 	2: 'internalError',
 	3: 'tryLater',
 	5: 'sigRequired',
-	6: 'unauthorized',
+	6: 'unauthorized'
 }
 
 // OID 1.3.6.1.5.5.7.48.1.1 (basic ocsp response). DER-encoded as bytes:
@@ -99,7 +99,13 @@ function tlvSequence(buf: Buffer): Tlv[] {
 }
 
 function parseOcspResponse(der: Buffer): ParsedOcspResponse {
-	const result: ParsedOcspResponse = { responseStatus: null, statuses: [], raw: der, signatureVerified: false, leafMatched: false }
+	const result: ParsedOcspResponse = {
+		responseStatus: null,
+		statuses: [],
+		raw: der,
+		signatureVerified: false,
+		leafMatched: false
+	}
 	if (!der || der.length === 0) return result
 	const outer = readTLV(der, 0)
 	if ((outer.tag & 0x1f) !== 0x10) throw new Error('OCSP: outer not a SEQUENCE')
@@ -124,7 +130,11 @@ function parseOcspResponse(der: Buffer): ParsedOcspResponse {
 	const rb2 = rbSeq.value
 	const oidTLV = readTLV(rb2, 0)
 	// Must be basic OCSP OID
-	if (!Buffer.from([oidTLV.tag, oidTLV.headerLen - 2 < 0 ? 0 : oidTLV.length]).equals(BASIC_OCSP_OID_BYTES.subarray(0, 2))) {
+	if (
+		!Buffer.from([oidTLV.tag, oidTLV.headerLen - 2 < 0 ? 0 : oidTLV.length]).equals(
+			BASIC_OCSP_OID_BYTES.subarray(0, 2)
+		)
+	) {
 		// don't enforce; just try to continue
 	}
 	const respOctets = readTLV(rb2, oidTLV.end)
@@ -179,14 +189,16 @@ function parseOcspResponse(der: Buffer): ParsedOcspResponse {
 	const respIdOrFirst = first.tag === 0xa0 ? readTLV(rd, q) : first
 	if (first.tag === 0xa0) q = respIdOrFirst.end
 	// producedAt GeneralizedTime
-	const producedAt = readTLV(rd, q); q = producedAt.end
+	const producedAt = readTLV(rd, q)
+	q = producedAt.end
 	// responses SEQUENCE OF SingleResponse
 	const responsesTLV = readTLV(rd, q)
 	if ((responsesTLV.tag & 0x1f) !== 0x10) return result
 	const responses = responsesTLV.value
 	let r = 0
 	while (r < responses.length) {
-		const single = readTLV(responses, r); r = single.end
+		const single = readTLV(responses, r)
+		r = single.end
 		if ((single.tag & 0x1f) !== 0x10) continue
 		const sv = single.value
 		// SingleResponse: certID SEQUENCE, certStatus CHOICE, thisUpdate GeneralizedTime, ...
@@ -203,12 +215,12 @@ function parseOcspResponse(der: Buffer): ParsedOcspResponse {
 // Map OCSP signatureAlgorithm OIDs to sig-verify specs.
 // OID bytes are the *content* (after the 0x06 OID tag + length prefix).
 const SIG_ALG_OIDS: Record<string, SignatureSpec> = {
-	'2a864886f70d01010b': { hash: 'SHA-256', type: 'rsa-pkcs1' },  // sha256WithRSAEncryption
-	'2a864886f70d01010c': { hash: 'SHA-384', type: 'rsa-pkcs1' },  // sha384WithRSAEncryption
-	'2a864886f70d01010d': { hash: 'SHA-512', type: 'rsa-pkcs1' },  // sha512WithRSAEncryption
-	'2a8648ce3d040302': { hash: 'SHA-256', type: 'ecdsa' },        // ecdsa-with-SHA256
-	'2a8648ce3d040303': { hash: 'SHA-384', type: 'ecdsa' },        // ecdsa-with-SHA384
-	'2a8648ce3d040304': { hash: 'SHA-512', type: 'ecdsa' },        // ecdsa-with-SHA512
+	'2a864886f70d01010b': { hash: 'SHA-256', type: 'rsa-pkcs1' }, // sha256WithRSAEncryption
+	'2a864886f70d01010c': { hash: 'SHA-384', type: 'rsa-pkcs1' }, // sha384WithRSAEncryption
+	'2a864886f70d01010d': { hash: 'SHA-512', type: 'rsa-pkcs1' }, // sha512WithRSAEncryption
+	'2a8648ce3d040302': { hash: 'SHA-256', type: 'ecdsa' }, // ecdsa-with-SHA256
+	'2a8648ce3d040303': { hash: 'SHA-384', type: 'ecdsa' }, // ecdsa-with-SHA384
+	'2a8648ce3d040304': { hash: 'SHA-512', type: 'ecdsa' } // ecdsa-with-SHA512
 }
 
 function sigInfoFromOid(oidBytes: Buffer): SignatureSpec | null {
@@ -253,8 +265,13 @@ function leafMatchesOcsp(parsed: ParsedOcspResponse, leafCert: X509Certificate):
 			// Try to decode as SEQUENCE OF SEQUENCE
 			try {
 				const inner = tlvSequence(it.value)
-				if (inner.length && inner.every(x => (x.tag & 0x1f) === 0x10)) { responses = inner; break }
-			} catch { /* not it */ }
+				if (inner.length && inner.every((x) => (x.tag & 0x1f) === 0x10)) {
+					responses = inner
+					break
+				}
+			} catch {
+				/* not it */
+			}
 		}
 		if (!responses) return false
 		const leafSerial = BigInt('0x' + leafCert.serialNumber)
@@ -264,12 +281,14 @@ function leafMatchesOcsp(parsed: ParsedOcspResponse, leafCert: X509Certificate):
 			// certID: SEQUENCE { hashAlgorithm, issuerNameHash, issuerKeyHash, serialNumber INTEGER }
 			const fields = tlvSequence(certID.value)
 			// Serial is the last INTEGER (tag 0x02)
-			const serialTLV = fields.find(f => f.tag === 0x02)
+			const serialTLV = fields.find((f) => f.tag === 0x02)
 			if (!serialTLV) continue
 			const got = BigInt('0x' + Buffer.from(serialTLV.value).toString('hex'))
 			if (got === leafSerial) return true
 		}
-	} catch { /* fall through to false */ }
+	} catch {
+		/* fall through to false */
+	}
 	return false
 }
 

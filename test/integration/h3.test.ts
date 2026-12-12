@@ -17,8 +17,14 @@ it('handshakes over QUIC and completes an h3 GET', async () => {
 	const conn = new QuicConnection(HOST, 443)
 	const ready = new Promise<void>((resolve, reject) => {
 		const t = setTimeout(() => reject(new Error('h3 handshake timeout')), 15_000)
-		conn.once('ready', () => { clearTimeout(t); resolve() })
-		conn.once('error', (e: Error) => { clearTimeout(t); reject(e) })
+		conn.once('ready', () => {
+			clearTimeout(t)
+			resolve()
+		})
+		conn.once('error', (e: Error) => {
+			clearTimeout(t)
+			reject(e)
+		})
 	})
 
 	try {
@@ -29,7 +35,7 @@ it('handshakes over QUIC and completes an h3 GET', async () => {
 		const h3 = new H3Client(conn)
 		const res = await Promise.race([
 			h3.request({ method: 'GET', path: PATH, host: HOST }),
-			new Promise<never>((_, rej) => setTimeout(() => rej(new Error('request timeout')), 10_000)),
+			new Promise<never>((_, rej) => setTimeout(() => rej(new Error('request timeout')), 10_000))
 		])
 		expect(res.status).toBeGreaterThanOrEqual(200)
 		expect(res.status).toBeLessThan(400)
