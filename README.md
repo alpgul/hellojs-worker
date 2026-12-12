@@ -235,7 +235,9 @@ Your `headers` entries override non-identity values without moving them; new nam
 append after the profile block. Empty shape slots (for `Cookie`, `Content-Length`,
 `Content-Type`, `Origin`, `Referer`, `Authorization`, `Sec-Fetch-User`) are filled in
 place when a value exists. `Sec-Fetch-User` stays empty unless the caller supplies
-`?1`, because it is only sent for user-activated navigations. Identity headers are
+`?1`, because it is only sent for user-activated navigations. Placeholder dropping
+applies to profiles that define `shapes`; a legacy headers-only profile sends its
+values verbatim, empty ones included. Identity headers are
 fixed by the profile — `user-agent` and the `sec-ch-ua*` client hints for Chrome
 profiles, `user-agent` alone for `firefox147` — and a conflicting value is rejected
 with `EHEADERFIXED`. Custom profiles can extend the fixed set with a `fixedHeaders`

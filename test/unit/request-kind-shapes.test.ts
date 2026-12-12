@@ -269,6 +269,39 @@ it('only derives sec-fetch-site for cors mode', () => {
 	expect(h['sec-fetch-site']).toBe('same-origin')
 })
 
+it('never derives over a profile-fixed sec-fetch-site', () => {
+	const profile = {
+		name: 'fixed-site-test',
+		tls: { ciphers: [] },
+		http2: {},
+		fixedHeaders: ['sec-fetch-site'],
+		shapes: {
+			fetch: {
+				headers: {
+					'User-Agent': 'FixedSite/1.0',
+					Origin: '',
+					'Sec-Fetch-Site': 'same-site',
+					'Sec-Fetch-Mode': 'cors',
+					'Sec-Fetch-Dest': 'empty'
+				}
+			}
+		},
+		headers: { 'User-Agent': 'FixedSite/1.0' }
+	}
+	// Origin equals the target origin, so derivation would say same-origin;
+	// the fixed profile value must survive.
+	const h = buildH2Headers({
+		method: 'GET',
+		host: 'api.example.com',
+		path: '/',
+		url: new URL('https://api.example.com/'),
+		profile,
+		kind: 'fetch',
+		userHeaders: { Origin: 'https://api.example.com' }
+	})
+	expect(h['sec-fetch-site']).toBe('same-site')
+})
+
 it('h1 derives sec-fetch-site with the shape capitalization', () => {
 	const block = buildH1Headers({
 		host: 'api.example.com',
@@ -280,7 +313,29 @@ it('h1 derives sec-fetch-site with the shape capitalization', () => {
 	expect(block.split('\r\n')).toContain('Sec-Fetch-Site: cross-site')
 })
 
-it('a profile with only headers falls back to that set for every kind', () => {
+it('a legacy headers-only profile is used verbatim for every kind, empty values included', () => {
+	const legacy = {
+		name: 'legacy-test',
+		tls: { ciphers: [] },
+		http2: {},
+		headers: { 'User-Agent': 'Legacy/1.0', 'x-empty': '', 'sec-fetch-mode': 'navigate' }
+	}
+	for (const kind of ['navigate', 'link', 'form', 'fetch', 'image'] as const) {
+		const h = buildH2Headers({
+			method: 'GET',
+			host: 'example.com',
+			path: '/',
+			userHeaders: {},
+			profile: legacy,
+			kind
+		})
+		// No shapes on the profile: the single set applies and empty values are sent verbatim.
+		expect(Object.keys(h).slice(4), kind).toStrictEqual(['user-agent', 'x-empty', 'sec-fetch-mode'])
+		expect(h['x-empty'], kind).toBe('')
+	}
+})
+
+it('firefox sec-fetch-user placeholder drops unless filled, keeping its position', () => {
 	const h = buildH2Headers({
 		method: 'GET',
 		host: 'example.com',
@@ -290,10 +345,7 @@ it('a profile with only headers falls back to that set for every kind', () => {
 		kind: 'navigate'
 	})
 	expect(h['user-agent']).toBe(firefox.headers!['user-agent'])
-	// Empty placeholders (e.g. Sec-Fetch-User) are omitted until the caller fills them.
-	const firefoxHeaders = firefox.headers as Record<string, string>
-	const expected = Object.keys(firefoxHeaders).filter((k) => firefoxHeaders[k] !== '')
-	expect(Object.keys(h).slice(4)).toStrictEqual(expected)
+	expect(h['sec-fetch-user']).toBeUndefined()
 
 	const activated = buildH2Headers({
 		method: 'GET',

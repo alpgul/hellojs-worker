@@ -131,6 +131,8 @@ Rules:
   `Referer`, `Authorization` and `Sec-Fetch-User` keep their captured position.
   `Sec-Fetch-User` is always a marker: browsers send `?1` only for a user-activated
   navigation, so the caller supplies it when the action is user-initiated.
+  Placeholder dropping applies only to profiles that define `shapes`; a legacy
+  headers-only profile emits its values verbatim, empty ones included.
 - Names a shape does not mention append after the shape in caller order (existing
   behaviour). `Host` and `Connection` are builder-managed; shape entries with those
   names are ignored.

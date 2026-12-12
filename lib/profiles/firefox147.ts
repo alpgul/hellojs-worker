@@ -169,6 +169,16 @@ const profile = {
 	},
 
 	headers: FIREFOX_147_HEADERS,
+	// One navigation set for every kind (the former single-set behaviour);
+	// opting into shapes keeps the empty sec-fetch-user slot a placeholder.
+	shapes: {
+		navigate: { headers: FIREFOX_147_HEADERS },
+		link: { headers: FIREFOX_147_HEADERS },
+		form: { headers: FIREFOX_147_HEADERS },
+		fetch: { headers: FIREFOX_147_HEADERS },
+		image: { headers: FIREFOX_147_HEADERS },
+		afterFormRedirect: { headers: FIREFOX_147_HEADERS }
+	},
 	// Identity header: callers may not replace the UA, mirroring a browser.
 	fixedHeaders: ['user-agent'],
 	userAgent: FIREFOX_147_UA
