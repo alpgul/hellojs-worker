@@ -9,7 +9,8 @@
 // (user-agent and the sec-ch-ua client hints) are fixed by the profile: passing a different
 // value is a usage error instead of silently changing the browser fingerprint.
 //
-// A profile can extend the fixed set with a `fixedHeaders` array of lowercase names.
+// A profile can override the fixed set with a `fixedHeaders` array of lowercase names; when
+// present it replaces the defaults rather than adding to them.
 
 import { HellojsError } from './errors.ts'
 
@@ -131,10 +132,6 @@ function resolveShape(profile: Profile | null | undefined, input: ShapeSelectInp
 	return null
 }
 
-// Merge caller headers into the profile's header block. Profile headers keep their declared
-// order; overriding an existing name updates its value in place. Names the profile does not
-// define append in caller order, except Cookie, which Chrome emits just before `priority`.
-// Placeholder entries (empty value) are emitted only when the caller/jar/body supplies a value.
 function siteKey(host: string): string {
 	const h = host.toLowerCase().replace(/\.$/, '')
 	// IP literals and single-label hosts are their own site.
@@ -189,9 +186,12 @@ function deriveSecFetchSite(originHeader: string, requestUrl: URL | string): str
 function applyDerivedSecFetchSite(
 	out: HeaderMap,
 	userHeaders: HeaderMap | null | undefined,
-	requestUrl?: URL | string | null
+	requestUrl?: URL | string | null,
+	fixed?: Set<string>
 ): void {
 	if (!requestUrl) return
+	// A profile-fixed value is the fingerprint contract; derivation never overrides it.
+	if (fixed?.has('sec-fetch-site')) return
 	// An explicit caller value always wins.
 	if (callerHeaderNames(userHeaders).has('sec-fetch-site')) return
 	const modeKey = Object.keys(out).find((k) => k.toLowerCase() === 'sec-fetch-mode')
@@ -204,6 +204,11 @@ function applyDerivedSecFetchSite(
 	else out['Sec-Fetch-Site'] = derived
 }
 
+// Merge caller headers into the profile's header block. Profile headers keep their declared
+// order; overriding an existing name updates its value in place. Names the profile does not
+// define append in caller order, except Cookie, which Chrome emits just before `priority`.
+// In shapes profiles, placeholder entries (empty value) are emitted only when the
+// caller/jar/body supplies a value; legacy headers-only profiles emit values verbatim.
 function mergeProfileHeaders(
 	userHeaders: HeaderMap | null | undefined,
 	profile?: Profile | null,
@@ -254,10 +259,15 @@ function mergeProfileHeaders(
 		index.set(lk, k)
 		filled.add(lk)
 	}
-	// Drop unfilled placeholders (kept only when the caller/jar supplied a value).
-	applyDerivedSecFetchSite(out, userHeaders, requestUrl)
-	for (const [k, v] of Object.entries(out)) {
-		if (v === '' && Object.prototype.hasOwnProperty.call(defaults, k) && !filled.has(k.toLowerCase())) delete out[k]
+	applyDerivedSecFetchSite(out, userHeaders, requestUrl, fixed)
+	// Unfilled placeholders are a shapes-model concept: shapes profiles drop
+	// them unless a value was supplied. Legacy headers-only profiles emit
+	// their values verbatim, including empties, exactly as before shapes.
+	if (profile?.shapes != null) {
+		for (const [k, v] of Object.entries(out)) {
+			if (v === '' && Object.prototype.hasOwnProperty.call(defaults, k) && !filled.has(k.toLowerCase()))
+				delete out[k]
+		}
 	}
 	return out
 }
