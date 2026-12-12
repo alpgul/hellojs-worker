@@ -233,11 +233,13 @@ bodyless POST navigation still gets the `form` shape.
 
 Your `headers` entries override non-identity values without moving them; new names
 append after the profile block. Empty shape slots (for `Cookie`, `Content-Length`,
-`Content-Type`, `Origin`, `Referer`, `Authorization`) are filled in place when a value
-exists. Identity headers are fixed by the profile — `user-agent` and the `sec-ch-ua*`
-client hints for Chrome profiles, `user-agent` alone for `firefox147` — and a
-conflicting value is rejected with `EHEADERFIXED`. Custom profiles can extend the fixed
-set with a `fixedHeaders` array of lowercase names.
+`Content-Type`, `Origin`, `Referer`, `Authorization`, `Sec-Fetch-User`) are filled in
+place when a value exists. `Sec-Fetch-User` stays empty unless the caller supplies
+`?1`, because it is only sent for user-activated navigations. Identity headers are
+fixed by the profile — `user-agent` and the `sec-ch-ua*` client hints for Chrome
+profiles, `user-agent` alone for `firefox147` — and a conflicting value is rejected
+with `EHEADERFIXED`. Custom profiles can extend the fixed set with a `fixedHeaders`
+array of lowercase names.
 
 Redirects are automatic: navigate/link redirects use the profile's redirect header
 order, and a form redirected with 301/302/303 switches to the `afterFormRedirect`

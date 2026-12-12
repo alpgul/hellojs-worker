@@ -28,7 +28,11 @@ it('link shape matches the captured cross-site navigation', () => {
 		method: 'GET',
 		host: 'tls.peet.ws',
 		path: '/api/all',
-		userHeaders: { Referer: 'https://www.reddit.com/', 'Sec-Fetch-Site': 'cross-site' },
+		userHeaders: {
+			Referer: 'https://www.reddit.com/',
+			'Sec-Fetch-Site': 'cross-site',
+			'Sec-Fetch-User': '?1'
+		},
 		profile: chrome,
 		kind: 'link'
 	})
